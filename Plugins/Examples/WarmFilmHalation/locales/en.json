@@ -1,0 +1,4 @@
+{
+  "plugin.warmFilmGlow.name": "Warm Film Halation (Metal Plugin)",
+  "plugin.warmFilmGlow.desc": "Runtime-compiled Metal compute shader adding analog film warmth and highlight glow."
+}

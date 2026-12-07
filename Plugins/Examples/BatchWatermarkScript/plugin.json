@@ -1,0 +1,9 @@
+{
+  "id": "plugin.batchWatermark",
+  "nameKey": "plugin.batchWatermark.name",
+  "descriptionKey": "plugin.batchWatermark.desc",
+  "version": "1.0.0",
+  "author": "LumaForge Team",
+  "kind": "javascript",
+  "entryFile": "main.js"
+}

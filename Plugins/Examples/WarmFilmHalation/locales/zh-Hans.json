@@ -1,0 +1,4 @@
+{
+  "plugin.warmFilmGlow.name": "暖色胶片光晕 (Metal 插件)",
+  "plugin.warmFilmGlow.desc": "运行时动态编译的 Metal 计算着色器插件，模拟胶片暖调与高光溢出。"
+}

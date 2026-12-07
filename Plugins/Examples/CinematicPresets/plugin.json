@@ -1,0 +1,9 @@
+{
+  "id": "plugin.cinematicPresets",
+  "nameKey": "plugin.cinematicPresets.name",
+  "descriptionKey": "plugin.cinematicPresets.desc",
+  "version": "1.0.0",
+  "author": "LumaForge Team",
+  "kind": "presets",
+  "entryFile": "presets.json"
+}

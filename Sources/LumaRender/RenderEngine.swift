@@ -1,0 +1,698 @@
+import AppKit
+@preconcurrency import CoreImage
+import CoreImage.CIFilterBuiltins
+@preconcurrency import CoreText
+import Foundation
+import ImageIO
+import LumaCore
+@preconcurrency import Metal
+import UniformTypeIdentifiers
+
+public enum ImageExportFormat: String, CaseIterable, Sendable, Identifiable {
+    case png
+    case jpeg
+    case tiff
+    case heic
+
+    public var id: String { rawValue }
+    public var fileExtension: String { rawValue }
+
+    public var utType: UTType {
+        switch self {
+        case .png: return .png
+        case .jpeg: return .jpeg
+        case .tiff: return .tiff
+        case .heic: return .heic
+        }
+    }
+}
+
+public final class RenderEngine: @unchecked Sendable {
+    public static let shared = RenderEngine()
+
+    public let device: MTLDevice?
+    public let commandQueue: MTLCommandQueue?
+    public var hasMetalGPU: Bool { device != nil && commandQueue != nil }
+    public let ciContext: CIContext
+    public let scene3DRenderer: Scene3DRenderer
+    public let shaderCompiler: RuntimeMetalShaderCompiler
+
+    private var imageCache: [URL: CIImage] = [:]
+    private var lutCache: [UUID: ParsedLUT] = [:]
+    private let cacheLock = NSLock()
+
+    public init() {
+        let dev = MTLCreateSystemDefaultDevice()
+        let queue = dev?.makeCommandQueue()
+        self.device = dev
+        self.commandQueue = queue
+        let workingSpace = CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB()
+        if let dev, queue != nil {
+            self.ciContext = CIContext(mtlDevice: dev, options: [
+                .workingColorSpace: workingSpace,
+                .cacheIntermediates: true
+            ])
+        } else {
+            self.ciContext = CIContext(options: [
+                .workingColorSpace: workingSpace,
+                .useSoftwareRenderer: true
+            ])
+        }
+        self.scene3DRenderer = Scene3DRenderer(device: dev, commandQueue: queue)
+        self.shaderCompiler = RuntimeMetalShaderCompiler(device: dev, commandQueue: queue, ciContext: self.ciContext)
+    }
+
+    public func allAvailableEffects() -> [VisualEffectDescriptor] {
+        EffectCatalog.builtInEffects + shaderCompiler.registeredDescriptors()
+    }
+
+    public func render(
+        document: ImageDocument,
+        project: LumaProject? = nil,
+        packageURL: URL? = nil,
+        time: Double = 0,
+        visitedDocIDs: Set<UUID> = []
+    ) -> CIImage {
+        let extent = CGRect(x: 0, y: 0, width: max(1, document.width), height: max(1, document.height))
+        let bg = document.backgroundColor
+        var composite = CIImage(color: CIColor(red: bg.r, green: bg.g, blue: bg.b, alpha: bg.a)).cropped(to: extent)
+
+        var nextVisited = visitedDocIDs
+        nextVisited.insert(document.id)
+
+        for layer in document.layers where layer.isVisible {
+            if layer.kind == .adjustment {
+                composite = applyAdjustmentLayer(layer, to: composite, extent: extent, project: project, packageURL: packageURL, time: time)
+                continue
+            }
+
+            guard var layerImage = renderLayerContent(
+                layer,
+                canvasExtent: extent,
+                project: project,
+                packageURL: packageURL,
+                time: time,
+                visitedDocIDs: nextVisited
+            ) else { continue }
+
+            // Color grading (non-RAW color adjustments)
+            if !layer.colorAdjustments.isNeutral {
+                layerImage = applyColorAdjustments(layer.colorAdjustments, to: layerImage, project: project, packageURL: packageURL)
+            }
+
+            // Visual Effects stack (built-in 30 + runtime Metal plugins)
+            for effect in layer.effects where effect.isEnabled {
+                layerImage = applyEffect(effect, to: layerImage, canvasExtent: extent, time: time)
+            }
+
+            // Transform & 2.5D perspective
+            layerImage = applyTransform(layer.transform, to: layerImage, canvasExtent: extent)
+
+            // Mask
+            if layer.mask.kind != .none {
+                layerImage = applyMask(layer.mask, to: layerImage, canvasExtent: extent)
+            }
+
+            // Opacity
+            if layer.opacity < 0.999 {
+                let alpha = max(0, min(1, layer.opacity))
+                layerImage = layerImage.applyingFilter("CIColorMatrix", parameters: [
+                    "inputAVector": CIVector(x: 0, y: 0, z: 0, w: alpha)
+                ])
+            }
+
+            // Composite with BlendMode
+            composite = compositeLayer(layerImage, over: composite, blendMode: layer.blendMode, extent: extent)
+        }
+
+        return composite.cropped(to: extent)
+    }
+
+    public func renderCGImage(
+        document: ImageDocument,
+        project: LumaProject? = nil,
+        packageURL: URL? = nil,
+        time: Double = 0,
+        scale: Double = 1.0
+    ) -> CGImage? {
+        var ciImage = render(document: document, project: project, packageURL: packageURL, time: time)
+        if abs(scale - 1.0) > 0.01 {
+            ciImage = ciImage.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        }
+        let targetSpace = document.colorSpace == .displayP3
+            ? (CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB())
+            : (CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB())
+        return ciContext.createCGImage(ciImage, from: ciImage.extent, format: .RGBA8, colorSpace: targetSpace)
+    }
+
+    public func exportImage(
+        document: ImageDocument,
+        project: LumaProject? = nil,
+        packageURL: URL? = nil,
+        format: ImageExportFormat,
+        quality: Double = 0.92,
+        to destinationURL: URL
+    ) throws {
+        guard let cgImage = renderCGImage(document: document, project: project, packageURL: packageURL) else {
+            throw NSError(domain: "LumaRender", code: 10, userInfo: [NSLocalizedDescriptionKey: "Failed to render image"])
+        }
+        guard let dest = CGImageDestinationCreateWithURL(destinationURL as CFURL, format.utType.identifier as CFString, 1, nil) else {
+            throw NSError(domain: "LumaRender", code: 11, userInfo: [NSLocalizedDescriptionKey: "Failed to create image destination"])
+        }
+        let props: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: max(0.1, min(1.0, quality))]
+        CGImageDestinationAddImage(dest, cgImage, props as CFDictionary)
+        guard CGImageDestinationFinalize(dest) else {
+            throw NSError(domain: "LumaRender", code: 12, userInfo: [NSLocalizedDescriptionKey: "Failed to finalize image file"])
+        }
+    }
+
+    // MARK: - Layer Content Renderers
+
+    private func renderLayerContent(
+        _ layer: ImageLayer,
+        canvasExtent: CGRect,
+        project: LumaProject?,
+        packageURL: URL?,
+        time: Double,
+        visitedDocIDs: Set<UUID>
+    ) -> CIImage? {
+        switch layer.kind {
+        case .raster:
+            guard let assetID = layer.assetID, let url = resolveAssetURL(assetID, project: project, packageURL: packageURL) else {
+                return nil
+            }
+            return loadCachedRaster(url: url, canvasExtent: canvasExtent)
+
+        case .rawImage:
+            guard let assetID = layer.assetID, let url = resolveAssetURL(assetID, project: project, packageURL: packageURL) else {
+                return nil
+            }
+            let raw = RAWDevelopEngine.loadAndDevelop(url: url, settings: layer.rawSettings ?? RAWDevelopSettings())
+            return raw.map { fitImage($0, in: canvasExtent) }
+
+        case .shape:
+            return renderShape(layer.shapeSpec ?? ShapeSpec(), canvasExtent: canvasExtent)
+
+        case .text:
+            return renderText(layer.textSpec ?? TextStyleSpec(), canvasExtent: canvasExtent)
+
+        case .model3D:
+            let spec = layer.model3DSpec ?? Model3DSpec()
+            let assetURL = spec.assetID.flatMap { resolveAssetURL($0, project: project, packageURL: packageURL) }
+            return scene3DRenderer.render(
+                spec: spec,
+                transform: layer.transform,
+                assetURL: assetURL,
+                canvasSize: canvasExtent.size,
+                time: time
+            )
+
+        case .group:
+            var groupImg = CIImage.empty()
+            for child in layer.children where child.isVisible {
+                if let childImg = renderLayerContent(
+                    child,
+                    canvasExtent: canvasExtent,
+                    project: project,
+                    packageURL: packageURL,
+                    time: time,
+                    visitedDocIDs: visitedDocIDs
+                ) {
+                    let transformed = applyTransform(child.transform, to: childImg, canvasExtent: canvasExtent)
+                    groupImg = compositeLayer(transformed, over: groupImg, blendMode: child.blendMode, extent: canvasExtent)
+                }
+            }
+            return groupImg
+
+        case .nestedComp:
+            guard let docID = layer.nestedImageDocID,
+                  !visitedDocIDs.contains(docID),
+                  let nestedDoc = project?.imageDocument(id: docID) else {
+                return nil
+            }
+            let nested = render(
+                document: nestedDoc,
+                project: project,
+                packageURL: packageURL,
+                time: time,
+                visitedDocIDs: visitedDocIDs
+            )
+            return fitImage(nested, in: canvasExtent)
+
+        case .adjustment:
+            return nil
+        }
+    }
+
+    private func loadCachedRaster(url: URL, canvasExtent: CGRect) -> CIImage? {
+        cacheLock.lock()
+        let cached = imageCache[url]
+        cacheLock.unlock()
+        if let cached {
+            return fitImage(cached, in: canvasExtent)
+        }
+        guard let loaded = CIImage(contentsOf: url) else { return nil }
+        cacheLock.lock()
+        imageCache[url] = loaded
+        cacheLock.unlock()
+        return fitImage(loaded, in: canvasExtent)
+    }
+
+    private func fitImage(_ image: CIImage, in canvasExtent: CGRect) -> CIImage {
+        let imgExtent = image.extent
+        guard imgExtent.width > 0, imgExtent.height > 0 else { return image }
+        let scale = min(canvasExtent.width / imgExtent.width, canvasExtent.height / imgExtent.height, 1.0)
+        let scaled = image
+            .transformed(by: CGAffineTransform(translationX: -imgExtent.minX, y: -imgExtent.minY))
+            .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        let dx = (canvasExtent.width - scaled.extent.width) * 0.5
+        let dy = (canvasExtent.height - scaled.extent.height) * 0.5
+        return scaled.transformed(by: CGAffineTransform(translationX: dx, y: dy))
+    }
+
+    private func applyAdjustmentLayer(
+        _ layer: ImageLayer,
+        to image: CIImage,
+        extent: CGRect,
+        project: LumaProject?,
+        packageURL: URL?,
+        time: Double
+    ) -> CIImage {
+        var adjusted = applyColorAdjustments(layer.colorAdjustments, to: image, project: project, packageURL: packageURL)
+        for effect in layer.effects where effect.isEnabled {
+            adjusted = applyEffect(effect, to: adjusted, canvasExtent: extent, time: time)
+        }
+        if layer.opacity < 0.999 {
+            let faded = adjusted.applyingFilter("CIColorMatrix", parameters: [
+                "inputAVector": CIVector(x: 0, y: 0, z: 0, w: layer.opacity)
+            ])
+            return faded.composited(over: image).cropped(to: extent)
+        }
+        return adjusted.cropped(to: extent)
+    }
+
+    // MARK: - Shape & CoreText Renderers
+
+    private func renderShape(_ spec: ShapeSpec, canvasExtent: CGRect) -> CIImage? {
+        let w = Int(canvasExtent.width)
+        let h = Int(canvasExtent.height)
+        guard let ctx = makeBitmapContext(width: w, height: h) else { return nil }
+
+        let shapeW = CGFloat(spec.width)
+        let shapeH = CGFloat(spec.height)
+        let rect = CGRect(
+            x: (CGFloat(w) - shapeW) * 0.5,
+            y: (CGFloat(h) - shapeH) * 0.5,
+            width: shapeW,
+            height: shapeH
+        )
+
+        let path = CGMutablePath()
+        switch spec.kind {
+        case .rectangle:
+            path.addRect(rect)
+        case .roundedRectangle:
+            let cr = min(CGFloat(spec.cornerRadius), min(rect.width, rect.height) * 0.5)
+            path.addRoundedRect(in: rect, cornerWidth: cr, cornerHeight: cr)
+        case .ellipse:
+            path.addEllipse(in: rect)
+        case .polygon:
+            let sides = 6
+            let r = min(rect.width, rect.height) * 0.5
+            for i in 0..<sides {
+                let angle = CGFloat(i) * (2.0 * .pi / CGFloat(sides)) - .pi * 0.5
+                let pt = CGPoint(x: rect.midX + cos(angle) * r, y: rect.midY + sin(angle) * r)
+                if i == 0 { path.move(to: pt) } else { path.addLine(to: pt) }
+            }
+            path.closeSubpath()
+        case .line:
+            path.move(to: CGPoint(x: rect.minX, y: rect.midY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+        case .arrow:
+            let head = min(40.0, rect.height * 0.4)
+            path.move(to: CGPoint(x: rect.minX, y: rect.midY))
+            path.addLine(to: CGPoint(x: rect.maxX - head, y: rect.midY))
+            path.move(to: CGPoint(x: rect.maxX - head, y: rect.midY + head))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+            path.addLine(to: CGPoint(x: rect.maxX - head, y: rect.midY - head))
+        }
+
+        if spec.kind == .line || spec.kind == .arrow {
+            ctx.addPath(path)
+            ctx.setStrokeColor(cgColor(spec.fillColor))
+            ctx.setLineWidth(max(4.0, CGFloat(spec.strokeWidth)))
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+            ctx.strokePath()
+        } else {
+            ctx.saveGState()
+            ctx.addPath(path)
+            ctx.clip()
+            if spec.useGradient, let sec = spec.secondaryColor {
+                let cs = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+                if let gradient = CGGradient(
+                    colorsSpace: cs,
+                    colors: [cgColor(spec.fillColor), cgColor(sec)] as CFArray,
+                    locations: [0.0, 1.0]
+                ) {
+                    ctx.drawLinearGradient(
+                        gradient,
+                        start: CGPoint(x: rect.minX, y: rect.maxY),
+                        end: CGPoint(x: rect.maxX, y: rect.minY),
+                        options: []
+                    )
+                }
+            } else {
+                ctx.setFillColor(cgColor(spec.fillColor))
+                ctx.fill(rect)
+            }
+            ctx.restoreGState()
+
+            if spec.strokeWidth > 0.1 {
+                ctx.addPath(path)
+                ctx.setStrokeColor(cgColor(spec.strokeColor))
+                ctx.setLineWidth(CGFloat(spec.strokeWidth))
+                ctx.strokePath()
+            }
+        }
+
+        return ctx.makeImage().map { CIImage(cgImage: $0) }
+    }
+
+    public func renderText(_ spec: TextStyleSpec, canvasExtent: CGRect) -> CIImage? {
+        let w = Int(canvasExtent.width)
+        let h = Int(canvasExtent.height)
+        guard let ctx = makeBitmapContext(width: w, height: h) else { return nil }
+
+        let nsFont = NSFont(name: spec.fontName, size: CGFloat(spec.fontSize))
+            ?? NSFont.systemFont(ofSize: CGFloat(spec.fontSize), weight: .bold)
+
+        let paragraph = NSMutableParagraphStyle()
+        switch spec.alignment {
+        case "left": paragraph.alignment = .left
+        case "right": paragraph.alignment = .right
+        default: paragraph.alignment = .center
+        }
+        paragraph.lineSpacing = CGFloat(spec.lineSpacing)
+
+        var attrs: [NSAttributedString.Key: Any] = [
+            .font: nsFont,
+            .foregroundColor: NSColor(calibratedRed: spec.color.r, green: spec.color.g, blue: spec.color.b, alpha: spec.color.a),
+            .paragraphStyle: paragraph,
+            .kern: CGFloat(spec.letterSpacing)
+        ]
+        if spec.strokeWidth > 0.1 {
+            attrs[.strokeColor] = NSColor(calibratedRed: spec.strokeColor.r, green: spec.strokeColor.g, blue: spec.strokeColor.b, alpha: spec.strokeColor.a)
+            attrs[.strokeWidth] = -abs(CGFloat(spec.strokeWidth))
+        }
+
+        let attrString = NSAttributedString(string: spec.text, attributes: attrs)
+        let framesetter = CTFramesetterCreateWithAttributedString(attrString as CFAttributedString)
+        let constraint = CGSize(width: CGFloat(w) * 0.88, height: CGFloat(h) * 0.88)
+        let fitSize = CTFramesetterSuggestFrameSizeWithConstraints(framesetter, CFRange(), nil, constraint, nil)
+
+        let boxRect = CGRect(
+            x: (CGFloat(w) - fitSize.width) * 0.5,
+            y: (CGFloat(h) - fitSize.height) * 0.5,
+            width: max(20, fitSize.width + 8),
+            height: max(20, fitSize.height + 8)
+        )
+
+        if spec.backgroundColor.a > 0.01 {
+            let padRect = boxRect.insetBy(dx: -24, dy: -14)
+            let bgPath = CGPath(roundedRect: padRect, cornerWidth: 14, cornerHeight: 14, transform: nil)
+            ctx.setFillColor(cgColor(spec.backgroundColor))
+            ctx.addPath(bgPath)
+            ctx.fillPath()
+        }
+
+        let textPath = CGPath(rect: boxRect, transform: nil)
+        let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: 0, length: attrString.length), textPath, nil)
+        CTFrameDraw(frame, ctx)
+
+        return ctx.makeImage().map { CIImage(cgImage: $0) }
+    }
+
+    // MARK: - Color Grading (10 Controls + 3D LUT)
+
+    public func applyColorAdjustments(
+        _ adj: ColorAdjustments,
+        to input: CIImage,
+        project: LumaProject?,
+        packageURL: URL?
+    ) -> CIImage {
+        var img = input
+        let extent = input.extent
+
+        if abs(adj.exposure) > 0.001 {
+            let f = CIFilter.exposureAdjust()
+            f.inputImage = img
+            f.ev = Float(adj.exposure)
+            img = f.outputImage ?? img
+        }
+
+        if abs(adj.contrast - 1.0) > 0.001 || abs(adj.saturation - 1.0) > 0.001 {
+            let f = CIFilter.colorControls()
+            f.inputImage = img
+            f.contrast = Float(adj.contrast)
+            f.saturation = Float(adj.saturation)
+            img = f.outputImage ?? img
+        }
+
+        if abs(adj.highlights) > 0.001 || abs(adj.shadows) > 0.001 {
+            img = img.applyingFilter("CIHighlightShadowAdjust", parameters: [
+                "inputHighlightAmount": max(0.0, 1.0 - adj.highlights * 0.7),
+                "inputShadowAmount": adj.shadows
+            ])
+        }
+
+        if abs(adj.temperature) > 0.5 || abs(adj.tint) > 0.5 {
+            let f = CIFilter.temperatureAndTint()
+            f.inputImage = img
+            f.neutral = CIVector(x: 6500, y: 0)
+            f.targetNeutral = CIVector(x: 6500 - adj.temperature, y: adj.tint)
+            img = f.outputImage ?? img
+        }
+
+        if abs(adj.vibrance) > 0.001 {
+            let f = CIFilter.vibrance()
+            f.inputImage = img
+            f.amount = Float(adj.vibrance)
+            img = f.outputImage ?? img
+        }
+
+        if abs(adj.levelsGamma - 1.0) > 0.001 {
+            let f = CIFilter.gammaAdjust()
+            f.inputImage = img
+            f.power = Float(max(0.2, adj.levelsGamma))
+            img = f.outputImage ?? img
+        }
+
+        if adj.toneCurvePoints.count >= 3 {
+            let sorted = adj.toneCurvePoints.sorted { $0.x < $1.x }
+            let mid = sorted[sorted.count / 2]
+            if abs(mid.y - 0.5) > 0.005 || abs(sorted.first!.y) > 0.005 || abs(sorted.last!.y - 1.0) > 0.005 {
+                let f = CIFilter.toneCurve()
+                f.inputImage = img
+                f.point0 = CGPoint(x: sorted[0].x, y: sorted[0].y)
+                f.point1 = CGPoint(x: 0.25, y: (sorted[0].y + mid.y) * 0.5)
+                f.point2 = CGPoint(x: mid.x, y: mid.y)
+                f.point3 = CGPoint(x: 0.75, y: (mid.y + sorted.last!.y) * 0.5)
+                f.point4 = CGPoint(x: sorted.last!.x, y: sorted.last!.y)
+                img = f.outputImage ?? img
+            }
+        }
+
+        if let lutID = adj.lutAssetID, let lut = loadLUT(assetID: lutID, project: project, packageURL: packageURL) {
+            img = LUTParser.apply(lut: lut, intensity: adj.lutIntensity, to: img)
+        }
+
+        return extent.isInfinite ? img : img.cropped(to: extent)
+    }
+
+    // MARK: - Effects, Transform, Mask, Blend
+
+    public func applyEffect(_ instance: EffectInstance, to image: CIImage, canvasExtent: CGRect, time: Double) -> CIImage {
+        if shaderCompiler.hasPlugin(id: instance.effectID),
+           let pluginOut = shaderCompiler.apply(instance: instance, to: image, canvasExtent: canvasExtent, time: time) {
+            return pluginOut
+        }
+        return EffectCatalog.applyBuiltInEffect(instance, to: image, canvasExtent: canvasExtent, time: time)
+    }
+
+    public func applyTransform(_ t: Transform3D, to image: CIImage, canvasExtent: CGRect) -> CIImage {
+        let isIdentity = abs(t.x) < 0.01 && abs(t.y) < 0.01 && abs(t.z) < 0.01 &&
+            abs(t.scaleX - 1) < 0.001 && abs(t.scaleY - 1) < 0.001 &&
+            abs(t.rotationX) < 0.01 && abs(t.rotationY) < 0.01 && abs(t.rotationZ) < 0.01
+        if isIdentity { return image }
+
+        let cx = canvasExtent.midX
+        let cy = canvasExtent.midY
+        let depthScale = max(0.2, 1.0 + t.z / max(200.0, t.perspective))
+
+        var affine = CGAffineTransform.identity
+        affine = affine.translatedBy(x: cx + t.x, y: cy + t.y)
+        affine = affine.rotated(by: t.rotationZ * .pi / 180.0)
+        affine = affine.scaledBy(x: t.scaleX * depthScale, y: t.scaleY * depthScale)
+        affine = affine.translatedBy(x: -cx, y: -cy)
+
+        var result = image.transformed(by: affine)
+
+        // 2.5D X/Y tilt via perspective corner pinch
+        if abs(t.rotationX) > 0.2 || abs(t.rotationY) > 0.2 {
+            let ext = result.extent.isInfinite ? canvasExtent : result.extent
+            let tiltX = sin(t.rotationY * .pi / 180.0) * ext.height * 0.14
+            let tiltY = sin(t.rotationX * .pi / 180.0) * ext.width * 0.14
+            result = result.applyingFilter("CIPerspectiveTransform", parameters: [
+                "inputTopLeft": CIVector(x: ext.minX + max(0, tiltY), y: ext.maxY - max(0, tiltX)),
+                "inputTopRight": CIVector(x: ext.maxX - max(0, tiltY), y: ext.maxY - max(0, -tiltX)),
+                "inputBottomRight": CIVector(x: ext.maxX - max(0, -tiltY), y: ext.minY + max(0, -tiltX)),
+                "inputBottomLeft": CIVector(x: ext.minX + max(0, -tiltY), y: ext.minY + max(0, tiltX))
+            ])
+        }
+
+        return result
+    }
+
+    private func applyMask(_ mask: MaskSpec, to image: CIImage, canvasExtent: CGRect) -> CIImage {
+        let w = Int(canvasExtent.width)
+        let h = Int(canvasExtent.height)
+        guard let ctx = makeBitmapContext(width: w, height: h) else { return image }
+
+        let maskRect = CGRect(
+            x: mask.bounds.x * CGFloat(w),
+            y: mask.bounds.y * CGFloat(h),
+            width: mask.bounds.width * CGFloat(w),
+            height: mask.bounds.height * CGFloat(h)
+        )
+
+        if mask.inverted {
+            ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+            ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+            ctx.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
+        } else {
+            ctx.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
+            ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+            ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        }
+
+        switch mask.kind {
+        case .none:
+            return image
+        case .rectangle:
+            ctx.fill(maskRect)
+        case .ellipse:
+            ctx.fillEllipse(in: maskRect)
+        case .linearGradient:
+            let cs = CGColorSpaceCreateDeviceRGB()
+            let c0 = CGColor(red: 1, green: 1, blue: 1, alpha: 1)
+            let c1 = CGColor(red: 0, green: 0, blue: 0, alpha: 1)
+            if let grad = CGGradient(colorsSpace: cs, colors: (mask.inverted ? [c1, c0] : [c0, c1]) as CFArray, locations: [0, 1]) {
+                ctx.drawLinearGradient(grad, start: CGPoint(x: 0, y: CGFloat(h)), end: CGPoint(x: 0, y: 0), options: [])
+            }
+        case .radialGradient:
+            let cs = CGColorSpaceCreateDeviceRGB()
+            let c0 = CGColor(red: 1, green: 1, blue: 1, alpha: 1)
+            let c1 = CGColor(red: 0, green: 0, blue: 0, alpha: 1)
+            if let grad = CGGradient(colorsSpace: cs, colors: (mask.inverted ? [c1, c0] : [c0, c1]) as CFArray, locations: [0, 1]) {
+                let center = CGPoint(x: maskRect.midX, y: maskRect.midY)
+                ctx.drawRadialGradient(grad, startCenter: center, startRadius: 0, endCenter: center, endRadius: max(maskRect.width, maskRect.height) * 0.5, options: [.drawsAfterEndLocation])
+            }
+        case .brush:
+            for pt in mask.brushPoints {
+                let r = CGFloat(pt.radius)
+                let bx = CGFloat(pt.x) * CGFloat(w)
+                let by = CGFloat(pt.y) * CGFloat(h)
+                ctx.fillEllipse(in: CGRect(x: bx - r, y: by - r, width: r * 2, height: r * 2))
+            }
+        }
+
+        guard let maskCG = ctx.makeImage() else { return image }
+        var maskCI = CIImage(cgImage: maskCG)
+        if mask.feather > 0.5 {
+            maskCI = maskCI.clampedToExtent().applyingGaussianBlur(sigma: mask.feather * 0.5).cropped(to: canvasExtent)
+        }
+
+        return image.applyingFilter("CIBlendWithMask", parameters: [
+            kCIInputBackgroundImageKey: CIImage.empty(),
+            kCIInputMaskImageKey: maskCI
+        ]).cropped(to: canvasExtent)
+    }
+
+    public func compositeLayer(_ foreground: CIImage, over background: CIImage, blendMode: BlendMode, extent: CGRect) -> CIImage {
+        let filterName: String?
+        switch blendMode {
+        case .normal, .dissolve: filterName = nil
+        case .darken, .darkerColor: filterName = "CIDarkenBlendMode"
+        case .multiply: filterName = "CIMultiplyBlendMode"
+        case .colorBurn: filterName = "CIColorBurnBlendMode"
+        case .linearBurn: filterName = "CILinearBurnBlendMode"
+        case .lighten, .lighterColor: filterName = "CILightenBlendMode"
+        case .screen: filterName = "CIScreenBlendMode"
+        case .colorDodge: filterName = "CIColorDodgeBlendMode"
+        case .linearDodge: filterName = "CILinearDodgeBlendMode"
+        case .overlay: filterName = "CIOverlayBlendMode"
+        case .softLight: filterName = "CISoftLightBlendMode"
+        case .hardLight: filterName = "CIHardLightBlendMode"
+        case .vividLight: filterName = "CIVividLightBlendMode"
+        case .linearLight: filterName = "CILinearLightBlendMode"
+        case .pinLight: filterName = "CIPinLightBlendMode"
+        case .hardMix: filterName = "CIHardMixBlendMode"
+        case .difference: filterName = "CIDifferenceBlendMode"
+        case .exclusion: filterName = "CIExclusionBlendMode"
+        case .subtract: filterName = "CISubtractBlendMode"
+        case .divide: filterName = "CIDivideBlendMode"
+        case .hue: filterName = "CIHueBlendMode"
+        case .saturation: filterName = "CISaturationBlendMode"
+        case .color: filterName = "CIColorBlendMode"
+        case .luminosity: filterName = "CILuminosityBlendMode"
+        }
+
+        guard let filterName else {
+            return foreground.composited(over: background).cropped(to: extent)
+        }
+        return foreground.applyingFilter(filterName, parameters: [
+            kCIInputBackgroundImageKey: background
+        ]).cropped(to: extent)
+    }
+
+    // MARK: - Helpers
+
+    private func resolveAssetURL(_ id: UUID, project: LumaProject?, packageURL: URL?) -> URL? {
+        guard let project, let packageURL, let entry = project.asset(id: id) else { return nil }
+        return ProjectPackageStore().resolveAssetURL(entry, in: packageURL)
+    }
+
+    private func loadLUT(assetID: UUID, project: LumaProject?, packageURL: URL?) -> ParsedLUT? {
+        cacheLock.lock()
+        let cached = lutCache[assetID]
+        cacheLock.unlock()
+        if let cached { return cached }
+
+        guard let url = resolveAssetURL(assetID, project: project, packageURL: packageURL),
+              let parsed = try? LUTParser.parseCube(at: url) else {
+            return nil
+        }
+        cacheLock.lock()
+        lutCache[assetID] = parsed
+        cacheLock.unlock()
+        return parsed
+    }
+
+    private func makeBitmapContext(width: Int, height: Int) -> CGContext? {
+        let cs = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        return CGContext(
+            data: nil,
+            width: max(1, width),
+            height: max(1, height),
+            bitsPerComponent: 8,
+            bytesPerRow: max(1, width) * 4,
+            space: cs,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )
+    }
+
+    private func cgColor(_ c: ColorRGBA) -> CGColor {
+        CGColor(red: c.r, green: c.g, blue: c.b, alpha: c.a)
+    }
+}

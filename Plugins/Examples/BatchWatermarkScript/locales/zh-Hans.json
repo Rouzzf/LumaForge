@@ -1,0 +1,4 @@
+{
+  "plugin.batchWatermark.name": "自动水印脚本 (JS)",
+  "plugin.batchWatermark.desc": "使用 JavaScriptCore 自动添加带投影的水印文字图层。"
+}

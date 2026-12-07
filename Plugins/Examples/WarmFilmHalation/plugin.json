@@ -1,0 +1,24 @@
+{
+  "id": "plugin.warmFilmGlow",
+  "nameKey": "plugin.warmFilmGlow.name",
+  "descriptionKey": "plugin.warmFilmGlow.desc",
+  "version": "1.0.0",
+  "author": "LumaForge Team",
+  "kind": "metalShader",
+  "entryFile": "kernel.metal",
+  "functionName": "luma_effect",
+  "parameters": [
+    {
+      "key": "warmth",
+      "defaultValue": 0.45,
+      "minValue": 0.0,
+      "maxValue": 1.0
+    },
+    {
+      "key": "fade",
+      "defaultValue": 0.15,
+      "minValue": 0.0,
+      "maxValue": 0.6
+    }
+  ]
+}

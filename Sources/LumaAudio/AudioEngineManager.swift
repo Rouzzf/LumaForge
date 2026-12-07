@@ -1,0 +1,352 @@
+@preconcurrency import AVFoundation
+import Foundation
+import LumaCore
+import Observation
+
+public enum AudioExportFormat: String, CaseIterable, Sendable, Identifiable {
+    case wav
+    case m4a
+    case aiff
+    case flac
+
+    public var id: String { rawValue }
+    public var fileExtension: String { rawValue }
+}
+
+public enum AudioOfflineMixer {
+    /// Mixes an entire AudioDocument (Audio clips + MIDI synthesizer tracks + DSP effects) into stereo Float buffers.
+    public static func renderOfflineMix(
+        document: AudioDocument,
+        project: LumaProject?,
+        packageURL: URL?
+    ) -> (left: [Float], right: [Float], sampleRate: Double) {
+        let sampleRate = max(22050, document.sampleRate)
+        let duration = max(1.0, document.durationSeconds)
+        let totalFrames = Int(ceil(duration * sampleRate))
+        var masterL = [Float](repeating: 0, count: totalFrames)
+        var masterR = [Float](repeating: 0, count: totalFrames)
+
+        let anySolo = document.tracks.contains { $0.isSolo }
+        let store = ProjectPackageStore()
+
+        for track in document.tracks {
+            if track.isMuted { continue }
+            if anySolo && !track.isSolo { continue }
+
+            var trackL = [Float](repeating: 0, count: totalFrames)
+            var trackR = [Float](repeating: 0, count: totalFrames)
+
+            if track.kind == .midi {
+                let synth = SignalAndMIDISynthesizer.renderMIDITrack(
+                    notes: track.midiNotes,
+                    preset: track.instrumentPreset,
+                    bpm: document.bpm,
+                    totalDurationSeconds: duration,
+                    sampleRate: sampleRate
+                )
+                let count = min(totalFrames, synth.left.count)
+                for i in 0..<count {
+                    trackL[i] += synth.left[i]
+                    trackR[i] += synth.right[i]
+                }
+            }
+
+            for clip in track.clips {
+                guard let asset = project?.asset(id: clip.assetID), let pkgURL = packageURL else { continue }
+                let fileURL = store.resolveAssetURL(asset, in: pkgURL)
+                guard let clipSamples = readStereoSamples(from: fileURL, targetSampleRate: sampleRate) else { continue }
+
+                let clipStartIdx = max(0, Int(clip.startTime * sampleRate))
+                let trimIdx = max(0, Int(clip.trimIn * sampleRate))
+                let clipFrames = Int(clip.duration * sampleRate)
+                let gain = Float(pow(10.0, clip.gainDB / 20.0))
+                let fadeInFrames = max(1, Int(clip.fadeIn * sampleRate))
+                let fadeOutFrames = max(1, Int(clip.fadeOut * sampleRate))
+
+                for f in 0..<clipFrames {
+                    let dstIdx = clipStartIdx + f
+                    if dstIdx >= totalFrames { break }
+                    let srcPos = trimIdx + Int(Double(f) * max(0.1, clip.speed))
+                    let actualSrc = clip.isReversed ? (clipSamples.left.count - 1 - srcPos) : srcPos
+                    guard actualSrc >= 0 && actualSrc < clipSamples.left.count else { continue }
+
+                    var env: Float = 1.0
+                    if f < fadeInFrames { env *= Float(f) / Float(fadeInFrames) }
+                    if f > clipFrames - fadeOutFrames {
+                        env *= Float(max(0, clipFrames - f)) / Float(fadeOutFrames)
+                    }
+                    trackL[dstIdx] += clipSamples.left[actualSrc] * gain * env
+                    trackR[dstIdx] += clipSamples.right[actualSrc] * gain * env
+                }
+            }
+
+            AudioDSPProcessor.process(effects: track.effects, left: &trackL, right: &trackR, sampleRate: sampleRate)
+
+            let vol = Float(track.volume)
+            let pan = Float(max(-1.0, min(1.0, track.pan)))
+            let panL = cos((pan + 1.0) * 0.25 * .pi)
+            let panR = sin((pan + 1.0) * 0.25 * .pi)
+
+            for i in 0..<totalFrames {
+                masterL[i] += trackL[i] * vol * panL
+                masterR[i] += trackR[i] * vol * panR
+            }
+        }
+
+        // Master soft limiter
+        for i in 0..<totalFrames {
+            masterL[i] = tanh(masterL[i])
+            masterR[i] = tanh(masterR[i])
+        }
+
+        return (masterL, masterR, sampleRate)
+    }
+
+    public static func readStereoSamples(from url: URL, targetSampleRate: Double) -> (left: [Float], right: [Float])? {
+        guard let file = try? AVAudioFile(forReading: url) else { return nil }
+        let frameCount = AVAudioFrameCount(file.length)
+        guard frameCount > 0,
+              let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: file.fileFormat.sampleRate, channels: file.fileFormat.channelCount, interleaved: false),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameCount) else {
+            return nil
+        }
+        do {
+            try file.read(into: buffer)
+        } catch {
+            return nil
+        }
+        guard let floatData = buffer.floatChannelData else { return nil }
+        let n = Int(buffer.frameLength)
+        let ch0 = Array(UnsafeBufferPointer(start: floatData[0], count: n))
+        let ch1 = format.channelCount > 1 ? Array(UnsafeBufferPointer(start: floatData[1], count: n)) : ch0
+
+        if abs(file.fileFormat.sampleRate - targetSampleRate) < 1.0 {
+            return (ch0, ch1)
+        }
+        let ratio = file.fileFormat.sampleRate / targetSampleRate
+        let newCount = max(1, Int(Double(n) / ratio))
+        var outL = [Float](repeating: 0, count: newCount)
+        var outR = [Float](repeating: 0, count: newCount)
+        for i in 0..<newCount {
+            let srcIdx = min(n - 1, Int(Double(i) * ratio))
+            outL[i] = ch0[srcIdx]
+            outR[i] = ch1[srcIdx]
+        }
+        return (outL, outR)
+    }
+}
+
+@Observable
+@MainActor
+public final class AudioEngineManager {
+    public private(set) var isPlaying = false
+    public private(set) var isRecording = false
+    public private(set) var meterLevelLeft: Float = 0
+    public private(set) var meterLevelRight: Float = 0
+
+    private var engine = AVAudioEngine()
+    private var playerNode = AVAudioPlayerNode()
+    private var recordingFile: AVAudioFile?
+    private var recordingAssetURL: URL?
+    private var playbackCompletion: (() -> Void)?
+
+    public init() {}
+
+    public nonisolated func renderOfflineMix(
+        document: AudioDocument,
+        project: LumaProject?,
+        packageURL: URL?
+    ) -> (left: [Float], right: [Float], sampleRate: Double) {
+        AudioOfflineMixer.renderOfflineMix(document: document, project: project, packageURL: packageURL)
+    }
+
+    public nonisolated func readStereoSamples(from url: URL, targetSampleRate: Double) -> (left: [Float], right: [Float])? {
+        AudioOfflineMixer.readStereoSamples(from: url, targetSampleRate: targetSampleRate)
+    }
+
+    public func play(document: AudioDocument, project: LumaProject?, packageURL: URL?, fromSeconds startTime: Double = 0, onFinished: (@MainActor () -> Void)? = nil) {
+        stopPlayback()
+        let mix = renderOfflineMix(document: document, project: project, packageURL: packageURL)
+        let startIdx = max(0, min(mix.left.count - 1, Int(startTime * mix.sampleRate)))
+        let remaining = mix.left.count - startIdx
+        guard remaining > 64,
+              let format = AVAudioFormat(standardFormatWithSampleRate: mix.sampleRate, channels: 2),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(remaining)),
+              let channels = buffer.floatChannelData else {
+            return
+        }
+        buffer.frameLength = AVAudioFrameCount(remaining)
+        for i in 0..<remaining {
+            channels[0][i] = mix.left[startIdx + i]
+            channels[1][i] = mix.right[startIdx + i]
+        }
+
+        engine = AVAudioEngine()
+        playerNode = AVAudioPlayerNode()
+        engine.attach(playerNode)
+        engine.connect(playerNode, to: engine.mainMixerNode, format: format)
+
+        engine.mainMixerNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] tapBuffer, _ in
+            guard let ch = tapBuffer.floatChannelData else { return }
+            let frames = Int(tapBuffer.frameLength)
+            var peakL: Float = 0, peakR: Float = 0
+            for i in 0..<frames {
+                peakL = max(peakL, abs(ch[0][i]))
+                if tapBuffer.format.channelCount > 1 {
+                    peakR = max(peakR, abs(ch[1][i]))
+                }
+            }
+            Task { @MainActor [weak self] in
+                self?.meterLevelLeft = peakL
+                self?.meterLevelRight = tapBuffer.format.channelCount > 1 ? peakR : peakL
+            }
+        }
+
+        do {
+            try engine.start()
+            isPlaying = true
+            playbackCompletion = onFinished
+            playerNode.scheduleBuffer(buffer) { [weak self] in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    if self.isPlaying {
+                        self.stopPlayback()
+                        self.playbackCompletion?()
+                    }
+                }
+            }
+            playerNode.play()
+        } catch {
+            isPlaying = false
+        }
+    }
+
+    public func stopPlayback() {
+        isPlaying = false
+        playerNode.stop()
+        engine.mainMixerNode.removeTap(onBus: 0)
+        engine.stop()
+        meterLevelLeft = 0
+        meterLevelRight = 0
+    }
+
+    public func startRecording(to destinationURL: URL) throws {
+        stopPlayback()
+        engine = AVAudioEngine()
+        let input = engine.inputNode
+        let format = input.outputFormat(forBus: 0)
+        recordingFile = try AVAudioFile(forWriting: destinationURL, settings: format.settings)
+        recordingAssetURL = destinationURL
+
+        input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+            try? self?.recordingFile?.write(from: buffer)
+            if let ch = buffer.floatChannelData {
+                var peak: Float = 0
+                for i in 0..<Int(buffer.frameLength) {
+                    peak = max(peak, abs(ch[0][i]))
+                }
+                Task { @MainActor [weak self] in
+                    self?.meterLevelLeft = peak
+                    self?.meterLevelRight = peak
+                }
+            }
+        }
+        try engine.start()
+        isRecording = true
+    }
+
+    public func stopRecording() -> URL? {
+        guard isRecording else { return nil }
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        recordingFile = nil
+        isRecording = false
+        meterLevelLeft = 0
+        meterLevelRight = 0
+        return recordingAssetURL
+    }
+
+    public nonisolated func writeWAV(left: [Float], right: [Float], sampleRate: Double, to url: URL) throws {
+        guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: 2, interleaved: false),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(left.count)),
+              let ch = buffer.floatChannelData else {
+            throw NSError(domain: "LumaAudio", code: 20, userInfo: [NSLocalizedDescriptionKey: "Failed to allocate audio buffer"])
+        }
+        buffer.frameLength = AVAudioFrameCount(left.count)
+        for i in 0..<left.count {
+            ch[0][i] = left[i]
+            ch[1][i] = i < right.count ? right[i] : left[i]
+        }
+        let settings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: sampleRate,
+            AVNumberOfChannelsKey: 2,
+            AVLinearPCMBitDepthKey: 24,
+            AVLinearPCMIsFloatKey: false,
+            AVLinearPCMIsBigEndianKey: false
+        ]
+        let file = try AVAudioFile(forWriting: url, settings: settings)
+        try file.write(from: buffer)
+    }
+
+    public nonisolated func exportAudio(
+        document: AudioDocument,
+        project: LumaProject?,
+        packageURL: URL?,
+        format: AudioExportFormat,
+        targetLUFS: Double?,
+        to destinationURL: URL
+    ) throws {
+        var mix = renderOfflineMix(document: document, project: project, packageURL: packageURL)
+        if let targetLUFS {
+            AudioDSPProcessor.normalizeLoudness(targetLUFS: Float(targetLUFS), left: &mix.left, right: &mix.right)
+        }
+
+        if format == .wav {
+            try writeWAV(left: mix.left, right: mix.right, sampleRate: mix.sampleRate, to: destinationURL)
+            return
+        }
+
+        guard let pcmFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: mix.sampleRate, channels: 2, interleaved: false),
+              let buffer = AVAudioPCMBuffer(pcmFormat: pcmFormat, frameCapacity: AVAudioFrameCount(mix.left.count)),
+              let ch = buffer.floatChannelData else {
+            throw NSError(domain: "LumaAudio", code: 21, userInfo: [NSLocalizedDescriptionKey: "Buffer failure"])
+        }
+        buffer.frameLength = AVAudioFrameCount(mix.left.count)
+        for i in 0..<mix.left.count {
+            ch[0][i] = mix.left[i]
+            ch[1][i] = mix.right[i]
+        }
+
+        let settings: [String: Any]
+        switch format {
+        case .wav:
+            settings = [:]
+        case .m4a:
+            settings = [
+                AVFormatIDKey: kAudioFormatMPEG4AAC,
+                AVSampleRateKey: mix.sampleRate,
+                AVNumberOfChannelsKey: 2,
+                AVEncoderBitRateKey: 256_000
+            ]
+        case .aiff:
+            settings = [
+                AVFormatIDKey: kAudioFormatLinearPCM,
+                AVSampleRateKey: mix.sampleRate,
+                AVNumberOfChannelsKey: 2,
+                AVLinearPCMBitDepthKey: 24,
+                AVLinearPCMIsBigEndianKey: true,
+                AVLinearPCMIsFloatKey: false
+            ]
+        case .flac:
+            settings = [
+                AVFormatIDKey: kAudioFormatFLAC,
+                AVSampleRateKey: mix.sampleRate,
+                AVNumberOfChannelsKey: 2
+            ]
+        }
+
+        let outFile = try AVAudioFile(forWriting: destinationURL, settings: settings)
+        try outFile.write(from: buffer)
+    }
+}

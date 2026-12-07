@@ -1,0 +1,20 @@
+{
+  "presets": [
+    {
+      "id": "tealOrange",
+      "name": "Teal & Orange Blockbuster",
+      "exposure": 0.12,
+      "contrast": 1.14,
+      "temperature": -320,
+      "vibrance": 0.25
+    },
+    {
+      "id": "nordicMatte",
+      "name": "Nordic Soft Matte",
+      "exposure": -0.05,
+      "contrast": 0.92,
+      "saturation": 0.85,
+      "shadows": 0.22
+    }
+  ]
+}

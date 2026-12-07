@@ -1,0 +1,482 @@
+import LumaAudio
+import LumaCore
+import SwiftUI
+
+struct AudioStudioView: View {
+    @Bindable var vm: StudioViewModel
+
+    var body: some View {
+        VStack(spacing: 0) {
+            audioToolbar
+            Divider()
+
+            VSplitView {
+                // Top: Multi-track Waveform / Spectrogram Timeline
+                audioTimelineArea
+                    .frame(minHeight: 220)
+
+                // Bottom: Switchable Piano Roll (Basic DAW) vs Mixer & DSP Rack
+                VStack(spacing: 0) {
+                    HStack {
+                        Picker("", selection: $vm.audioBottomTab) {
+                            Text(vm.l10n.t("audio.tab.pianoRoll")).tag(0)
+                            Text(vm.l10n.t("audio.tab.mixer")).tag(1)
+                        }
+                        .pickerStyle(.segmented)
+                        .frame(width: 340)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(.bar)
+
+                    Divider()
+
+                    if vm.audioBottomTab == 0 {
+                        pianoRollWorkspace
+                    } else {
+                        mixerAndDSPRack
+                    }
+                }
+                .frame(minHeight: 230)
+            }
+        }
+    }
+
+    private var audioToolbar: some View {
+        HStack(spacing: 12) {
+            Button {
+                vm.toggleAudioPlayback()
+            } label: {
+                Label(
+                    vm.audioEngine.isPlaying ? vm.l10n.t("common.pause") : vm.l10n.t("common.play"),
+                    systemImage: vm.audioEngine.isPlaying ? "pause.fill" : "play.fill"
+                )
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+
+            Button {
+                vm.audioEngine.stopPlayback()
+                vm.audioPlayhead = 0
+            } label: {
+                Image(systemName: "stop.fill")
+            }
+            .controlSize(.small)
+
+            Button {
+                vm.toggleAudioRecording()
+            } label: {
+                Label(vm.l10n.t("common.record"), systemImage: vm.audioEngine.isRecording ? "stop.circle.fill" : "record.circle")
+                    .foregroundStyle(vm.audioEngine.isRecording ? .red : .primary)
+            }
+            .controlSize(.small)
+
+            // Live VU Meter
+            HStack(spacing: 3) {
+                VUMeterBar(level: vm.audioEngine.meterLevelLeft)
+                VUMeterBar(level: vm.audioEngine.meterLevelRight)
+            }
+            .frame(width: 90, height: 14)
+
+            if let doc = vm.activeAudioDocument {
+                Text(String(format: "%.2fs", vm.audioPlayhead))
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(.secondary)
+
+                Stepper("\(vm.l10n.t("common.bpm")): \(Int(doc.bpm))", value: Binding(
+                    get: { doc.bpm },
+                    set: { newBPM in
+                        vm.mutateProject(actionKey: "common.bpm") { proj in
+                            let idx = proj.audioDocuments.firstIndex(where: { $0.id == proj.activeAudioDocID }) ?? 0
+                            proj.audioDocuments[idx].bpm = newBPM
+                        }
+                    }
+                ), in: 40...220, step: 2)
+                .font(.system(size: 11))
+            }
+
+            Spacer()
+
+            Picker("", selection: $vm.audioViewMode) {
+                Text(vm.l10n.t("audio.view.waveform")).tag(0)
+                Text(vm.l10n.t("audio.view.spectrogram")).tag(1)
+            }
+            .pickerStyle(.segmented)
+            .frame(width: 190)
+
+            Menu {
+                ForEach(SignalWaveformKind.allCases) { kind in
+                    Button("\(kind.rawValue.capitalized) (440 Hz)") {
+                        vm.generateTestToneClip(kind: kind, frequencyHz: 440)
+                    }
+                }
+            } label: {
+                Label(vm.l10n.t("action.generateTone"), systemImage: "tuningfork")
+                    .font(.system(size: 11))
+            }
+            .controlSize(.small)
+
+            Button(vm.l10n.t("action.addAudioTrack")) { vm.addAudioTrack() }
+                .controlSize(.small)
+
+            Button(vm.l10n.t("action.addMIDITrack")) { vm.addMIDITrack() }
+                .controlSize(.small)
+
+            Button {
+                vm.sendActiveAudioToVideoTimeline()
+            } label: {
+                Label(vm.l10n.t("action.sendAudioToVideo"), systemImage: "film.stack")
+                    .font(.system(size: 11))
+            }
+            .controlSize(.small)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(.bar)
+    }
+
+    private var audioTimelineArea: some View {
+        ScrollView {
+            VStack(spacing: 8) {
+                if let doc = vm.activeAudioDocument {
+                    ForEach(doc.tracks) { track in
+                        HStack(spacing: 0) {
+                            // Track Header
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack {
+                                    Image(systemName: track.kind == .midi ? "pianokeys" : "waveform")
+                                        .foregroundStyle(track.kind == .midi ? .purple : .cyan)
+                                    Text(track.name)
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .lineLimit(1)
+                                    Spacer()
+                                }
+                                Text(vm.l10n.t(track.kind.localizationKey))
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(.secondary)
+                                HStack(spacing: 6) {
+                                    Button("M") {
+                                        vm.mutateProject(actionKey: "audio.mute") { proj in
+                                            let d = proj.audioDocuments.firstIndex(where: { $0.id == proj.activeAudioDocID }) ?? 0
+                                            if let t = proj.audioDocuments[d].tracks.firstIndex(where: { $0.id == track.id }) {
+                                                proj.audioDocuments[d].tracks[t].isMuted.toggle()
+                                            }
+                                        }
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .tint(track.isMuted ? .red : .secondary)
+                                    .controlSize(.mini)
+
+                                    Button("S") {
+                                        vm.mutateProject(actionKey: "audio.solo") { proj in
+                                            let d = proj.audioDocuments.firstIndex(where: { $0.id == proj.activeAudioDocID }) ?? 0
+                                            if let t = proj.audioDocuments[d].tracks.firstIndex(where: { $0.id == track.id }) {
+                                                proj.audioDocuments[d].tracks[t].isSolo.toggle()
+                                            }
+                                        }
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .tint(track.isSolo ? .yellow : .secondary)
+                                    .controlSize(.mini)
+
+                                    if let analysis = vm.waveformCache[track.id] {
+                                        Text(String(format: "%.1f LUFS", analysis.estimatedLUFS))
+                                            .font(.system(size: 9, design: .monospaced))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                            .padding(10)
+                            .frame(width: 210, height: 86)
+                            .background(vm.selectedAudioTrackID == track.id ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.04))
+                            .onTapGesture { vm.selectedAudioTrackID = track.id }
+
+                            Divider()
+
+                            // Waveform or Spectrogram Canvas
+                            ZStack(alignment: .leading) {
+                                if vm.audioViewMode == 0 {
+                                    WaveformCanvas(peaks: vm.waveformCache[track.id]?.peaks ?? [], tint: track.kind == .midi ? .purple : .cyan)
+                                } else {
+                                    SpectrogramCanvas(columns: vm.waveformCache[track.id]?.spectrogramColumns ?? [])
+                                }
+
+                                // Playhead line
+                                GeometryReader { geo in
+                                    let ratio = min(1.0, vm.audioPlayhead / max(1.0, doc.durationSeconds))
+                                    Rectangle()
+                                        .fill(Color.orange)
+                                        .frame(width: 2)
+                                        .offset(x: geo.size.width * ratio)
+                                }
+                            }
+                            .frame(height: 86)
+                            .background(Color.black.opacity(0.28))
+                            .onTapGesture { vm.selectedAudioTrackID = track.id }
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8)
+                                .stroke(vm.selectedAudioTrackID == track.id ? Color.accentColor : Color.primary.opacity(0.1), lineWidth: 1)
+                        )
+                    }
+                }
+            }
+            .padding(12)
+        }
+    }
+
+    private var pianoRollWorkspace: some View {
+        let midiTrack = vm.selectedAudioTrack?.kind == .midi
+            ? vm.selectedAudioTrack
+            : vm.activeAudioDocument?.tracks.first(where: { $0.kind == .midi })
+
+        return HStack(spacing: 0) {
+            if let track = midiTrack {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(track.name)
+                        .font(.system(size: 13, weight: .bold))
+                    Picker("Instrument", selection: Binding(
+                        get: { track.instrumentPreset },
+                        set: { newPreset in
+                            vm.selectedAudioTrackID = track.id
+                            vm.updateSelectedAudioTrack { $0.instrumentPreset = newPreset }
+                        }
+                    )) {
+                        ForEach(InstrumentPreset.allCases) { p in
+                            Text(vm.l10n.t(p.localizationKey)).tag(p)
+                        }
+                    }
+                    .controlSize(.small)
+
+                    Text("Click cells to add/remove notes (C4..C5 / Drum Kit)")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+                .padding(12)
+                .frame(width: 220)
+
+                Divider()
+
+                // Interactive 16-step x 13-pitch grid
+                let pitches = Array((60...72).reversed())
+                let drumPitches = [36, 38, 42, 46, 48, 50]
+                let rows = track.instrumentPreset == .drumKit ? drumPitches : pitches
+
+                ScrollView([.horizontal, .vertical]) {
+                    VStack(spacing: 2) {
+                        ForEach(rows, id: \.self) { pitch in
+                            HStack(spacing: 2) {
+                                Text(noteLabel(pitch: pitch, isDrum: track.instrumentPreset == .drumKit))
+                                    .font(.system(size: 10, design: .monospaced))
+                                    .frame(width: 52, alignment: .trailing)
+                                    .foregroundStyle(.secondary)
+                                ForEach(0..<16, id: \.self) { step in
+                                    let beat = Double(step) * 0.5
+                                    let active = track.midiNotes.contains { $0.pitch == pitch && abs($0.startBeat - beat) < 0.1 }
+                                    RoundedRectangle(cornerRadius: 3)
+                                        .fill(active ? Color.purple : Color.primary.opacity(step % 4 == 0 ? 0.12 : 0.06))
+                                        .frame(width: 34, height: 18)
+                                        .onTapGesture {
+                                            vm.toggleMIDINote(trackID: track.id, pitch: pitch, beat: beat)
+                                        }
+                                }
+                            }
+                        }
+                    }
+                    .padding(10)
+                }
+            } else {
+                VStack {
+                    Text("Select or create a MIDI track to edit notes.")
+                        .foregroundStyle(.secondary)
+                    Button(vm.l10n.t("action.addMIDITrack")) { vm.addMIDITrack() }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+    }
+
+    private var mixerAndDSPRack: some View {
+        HStack(spacing: 0) {
+            // Left: Channel strips
+            ScrollView(.horizontal) {
+                HStack(spacing: 10) {
+                    if let doc = vm.activeAudioDocument {
+                        ForEach(doc.tracks) { track in
+                            VStack(spacing: 8) {
+                                Text(track.name)
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .lineLimit(1)
+                                Slider(value: Binding(
+                                    get: { track.volume },
+                                    set: { val in
+                                        vm.selectedAudioTrackID = track.id
+                                        vm.updateSelectedAudioTrack { $0.volume = val }
+                                    }
+                                ), in: 0...1.5)
+                                .controlSize(.small)
+                                Text(String(format: "%.0f%%", track.volume * 100))
+                                    .font(.system(size: 10, design: .monospaced))
+
+                                Slider(value: Binding(
+                                    get: { track.pan },
+                                    set: { val in
+                                        vm.selectedAudioTrackID = track.id
+                                        vm.updateSelectedAudioTrack { $0.pan = val }
+                                    }
+                                ), in: -1...1)
+                                .controlSize(.small)
+                                Text(String(format: "Pan %.2f", track.pan))
+                                    .font(.system(size: 9, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(10)
+                            .frame(width: 135)
+                            .background(RoundedRectangle(cornerRadius: 8).fill(vm.selectedAudioTrackID == track.id ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.05)))
+                            .onTapGesture { vm.selectedAudioTrackID = track.id }
+                        }
+                    }
+                }
+                .padding(10)
+            }
+
+            Divider()
+
+            // Right: 12 Built-in DSP Effects + AUv3 browser for selected track
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    if let track = vm.selectedAudioTrack {
+                        HStack {
+                            Text("\(track.name) · DSP")
+                                .font(.system(size: 12, weight: .bold))
+                            Spacer()
+                            Menu(vm.l10n.t("common.add")) {
+                                ForEach(AudioEffectCatalog.builtInEffects) { desc in
+                                    Button(vm.l10n.t(desc.nameKey)) {
+                                        vm.updateSelectedAudioTrack { t in
+                                            t.effects.append(desc.makeDefaultInstance())
+                                        }
+                                    }
+                                }
+                            }
+                            .controlSize(.small)
+                        }
+
+                        ForEach(track.effects) { fx in
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack {
+                                    Text(vm.l10n.t(fx.displayNameKey))
+                                        .font(.system(size: 11, weight: .semibold))
+                                    Spacer()
+                                    Button {
+                                        vm.updateSelectedAudioTrack { t in
+                                            t.effects.removeAll { $0.id == fx.id }
+                                        }
+                                    } label: {
+                                        Image(systemName: "trash").font(.system(size: 10))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                                if let schema = AudioEffectCatalog.descriptor(for: fx.effectID) {
+                                    ForEach(schema.parameters) { param in
+                                        LabeledSliderRow(
+                                            param.key,
+                                            value: Binding(
+                                                get: { fx.parameters[param.key]?.doubleValue ?? param.defaultValue },
+                                                set: { val in
+                                                    vm.updateSelectedAudioTrack { t in
+                                                        if let idx = t.effects.firstIndex(where: { $0.id == fx.id }) {
+                                                            t.effects[idx].parameters[param.key] = .number(val)
+                                                        }
+                                                    }
+                                                }
+                                            ),
+                                            in: param.minValue...param.maxValue
+                                        )
+                                    }
+                                }
+                            }
+                            .padding(8)
+                            .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.05)))
+                        }
+                    }
+                }
+                .padding(10)
+            }
+            .frame(width: 300)
+        }
+    }
+
+    private func noteLabel(pitch: Int, isDrum: Bool) -> String {
+        if isDrum {
+            switch pitch {
+            case 36: return "Kick"
+            case 38: return "Snare"
+            case 42: return "HiHat"
+            case 46: return "OpenHH"
+            default: return "Tom\(pitch)"
+            }
+        }
+        let names = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+        let octave = (pitch / 12) - 1
+        return "\(names[pitch % 12])\(octave)"
+    }
+}
+
+private struct VUMeterBar: View {
+    let level: Float
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                RoundedRectangle(cornerRadius: 3).fill(Color.primary.opacity(0.12))
+                RoundedRectangle(cornerRadius: 3)
+                    .fill(level > 0.85 ? Color.red : (level > 0.6 ? Color.yellow : Color.green))
+                    .frame(width: max(2, geo.size.width * CGFloat(min(1, level))))
+            }
+        }
+        .frame(height: 5)
+    }
+}
+
+private struct WaveformCanvas: View {
+    let peaks: [Float]
+    let tint: Color
+
+    var body: some View {
+        Canvas { ctx, size in
+            guard !peaks.isEmpty else { return }
+            let midY = size.height * 0.5
+            let step = size.width / CGFloat(peaks.count)
+            var path = Path()
+            for (idx, peak) in peaks.enumerated() {
+                let x = CGFloat(idx) * step
+                let h = max(2, CGFloat(peak) * size.height * 0.85)
+                path.addRoundedRect(in: CGRect(x: x, y: midY - h * 0.5, width: max(1.5, step * 0.68), height: h), cornerSize: CGSize(width: 1, height: 1))
+            }
+            ctx.fill(path, with: .color(tint.opacity(0.85)))
+        }
+    }
+}
+
+private struct SpectrogramCanvas: View {
+    let columns: [[Float]]
+
+    var body: some View {
+        Canvas { ctx, size in
+            guard !columns.isEmpty else { return }
+            let colW = size.width / CGFloat(columns.count)
+            for (cIdx, bins) in columns.enumerated() {
+                let binH = size.height / CGFloat(max(1, bins.count))
+                for (bIdx, mag) in bins.enumerated() {
+                    let y = size.height - CGFloat(bIdx + 1) * binH
+                    let rect = CGRect(x: CGFloat(cIdx) * colW, y: y, width: ceil(colW), height: ceil(binH))
+                    let color = Color(hue: 0.72 - Double(mag) * 0.58, saturation: 0.85, brightness: 0.2 + Double(mag) * 0.8)
+                    ctx.fill(Path(rect), with: .color(color))
+                }
+            }
+        }
+    }
+}

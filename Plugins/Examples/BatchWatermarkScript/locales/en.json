@@ -1,0 +1,4 @@
+{
+  "plugin.batchWatermark.name": "Auto Watermark Script (JS)",
+  "plugin.batchWatermark.desc": "JavaScriptCore plugin that adds a styled watermark layer with drop shadow."
+}

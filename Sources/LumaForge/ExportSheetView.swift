@@ -1,0 +1,137 @@
+import AppKit
+import LumaAudio
+import LumaCore
+import LumaRender
+import LumaVideo
+import SwiftUI
+
+struct ExportSheetView: View {
+    @Bindable var vm: StudioViewModel
+    @State private var imageFormat: ImageExportFormat = .png
+    @State private var imageQuality: Double = 0.92
+    @State private var audioFormat: AudioExportFormat = .wav
+    @State private var targetLUFS: Double = -14.0
+    @State private var videoCodec: VideoExportCodec = .h264
+    @State private var statusText: String = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("\(vm.l10n.t("export.title")) · \(vm.l10n.t(vm.project.activeMode.localizationKey))")
+                    .font(.system(size: 16, weight: .bold))
+                Spacer()
+                Button(vm.l10n.t("common.cancel")) { vm.showExportSheet = false }
+                    .buttonStyle(.plain)
+            }
+
+            Divider()
+
+            switch vm.project.activeMode {
+            case .image:
+                Picker(vm.l10n.t("export.format"), selection: $imageFormat) {
+                    ForEach(ImageExportFormat.allCases) { f in
+                        Text(f.rawValue.uppercased()).tag(f)
+                    }
+                }
+                if imageFormat == .jpeg || imageFormat == .heic {
+                    LabeledSliderRow(vm.l10n.t("export.quality"), value: $imageQuality, in: 0.2...1.0)
+                }
+
+            case .audio:
+                Picker(vm.l10n.t("export.format"), selection: $audioFormat) {
+                    ForEach(AudioExportFormat.allCases) { f in
+                        Text(f.rawValue.uppercased()).tag(f)
+                    }
+                }
+                LabeledSliderRow(vm.l10n.t("audio.targetLUFS"), value: $targetLUFS, in: -24 ... -6, format: "%.0f LUFS")
+
+            case .video:
+                Picker(vm.l10n.t("export.format"), selection: $videoCodec) {
+                    Text("MP4 (H.264)").tag(VideoExportCodec.h264)
+                    Text("MP4 (HEVC / H.265)").tag(VideoExportCodec.hevc)
+                    Text("MOV (Apple ProRes 422)").tag(VideoExportCodec.proRes422)
+                }
+            }
+
+            if vm.isExporting {
+                ProgressView(value: vm.exportProgress)
+                Text(vm.l10n.t("export.running"))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
+
+            if !statusText.isEmpty {
+                Text(statusText)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.green)
+            }
+
+            HStack {
+                Spacer()
+                Button(vm.l10n.t("common.export")) {
+                    runExport()
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(vm.isExporting)
+            }
+        }
+        .padding(20)
+        .frame(width: 420)
+    }
+
+    private func runExport() {
+        let panel = NSSavePanel()
+        switch vm.project.activeMode {
+        case .image:
+            panel.nameFieldStringValue = "\(vm.activeImageDocument?.name ?? "Image").\(imageFormat.fileExtension)"
+        case .audio:
+            panel.nameFieldStringValue = "\(vm.activeAudioDocument?.name ?? "AudioMix").\(audioFormat.fileExtension)"
+        case .video:
+            panel.nameFieldStringValue = "\(vm.activeVideoDocument?.name ?? "Video").\(videoCodec.fileExtension)"
+        }
+
+        guard panel.runModal() == .OK, let dest = panel.url else { return }
+
+        switch vm.project.activeMode {
+        case .image:
+            guard let doc = vm.activeImageDocument else { return }
+            do {
+                try vm.renderEngine.exportImage(document: doc, project: vm.project, packageURL: vm.packageURL, format: imageFormat, quality: imageQuality, to: dest)
+                statusText = "\(vm.l10n.t("export.success")): \(dest.lastPathComponent)"
+            } catch {
+                statusText = error.localizedDescription
+            }
+
+        case .audio:
+            guard let doc = vm.activeAudioDocument else { return }
+            do {
+                try vm.audioEngine.exportAudio(document: doc, project: vm.project, packageURL: vm.packageURL, format: audioFormat, targetLUFS: targetLUFS, to: dest)
+                statusText = "\(vm.l10n.t("export.success")): \(dest.lastPathComponent)"
+            } catch {
+                statusText = error.localizedDescription
+            }
+
+        case .video:
+            guard let doc = vm.activeVideoDocument else { return }
+            vm.isExporting = true
+            vm.exportProgress = 0
+            let projSnapshot = vm.project
+            let pkgURL = vm.packageURL
+            let codec = videoCodec
+            Task {
+                do {
+                    try await vm.videoExporter.exportVideo(document: doc, project: projSnapshot, packageURL: pkgURL, codec: codec, to: dest) { p in
+                        Task { @MainActor in
+                            vm.exportProgress = p
+                        }
+                    }
+                    vm.isExporting = false
+                    statusText = "\(vm.l10n.t("export.success")): \(dest.lastPathComponent)"
+                } catch {
+                    vm.isExporting = false
+                    statusText = error.localizedDescription
+                }
+            }
+        }
+    }
+}

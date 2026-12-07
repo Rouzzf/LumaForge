@@ -1,0 +1,426 @@
+import Foundation
+
+public enum StudioMode: String, Codable, CaseIterable, Sendable, Identifiable {
+    case image
+    case audio
+    case video
+
+    public var id: String { rawValue }
+
+    public var localizationKey: String {
+        switch self {
+        case .image: return "studio.image"
+        case .audio: return "studio.audio"
+        case .video: return "studio.video"
+        }
+    }
+
+    public var iconName: String {
+        switch self {
+        case .image: return "photo.on.rectangle.angled"
+        case .audio: return "waveform.path.ecg"
+        case .video: return "film.stack"
+        }
+    }
+}
+
+public enum BlendMode: String, Codable, CaseIterable, Sendable, Identifiable {
+    case normal
+    case dissolve
+    case darken
+    case multiply
+    case colorBurn
+    case linearBurn
+    case darkerColor
+    case lighten
+    case screen
+    case colorDodge
+    case linearDodge
+    case lighterColor
+    case overlay
+    case softLight
+    case hardLight
+    case vividLight
+    case linearLight
+    case pinLight
+    case hardMix
+    case difference
+    case exclusion
+    case subtract
+    case divide
+    case hue
+    case saturation
+    case color
+    case luminosity
+
+    public var id: String { rawValue }
+
+    public var localizationKey: String { "blend.\(rawValue)" }
+}
+
+public struct ColorRGBA: Codable, Equatable, Hashable, Sendable {
+    public var r: Double
+    public var g: Double
+    public var b: Double
+    public var a: Double
+
+    public init(r: Double, g: Double, b: Double, a: Double = 1.0) {
+        self.r = r
+        self.g = g
+        self.b = b
+        self.a = a
+    }
+
+    public static let clear = ColorRGBA(r: 0, g: 0, b: 0, a: 0)
+    public static let black = ColorRGBA(r: 0, g: 0, b: 0, a: 1)
+    public static let white = ColorRGBA(r: 1, g: 1, b: 1, a: 1)
+    public static let accentBlue = ColorRGBA(r: 0.22, g: 0.54, b: 0.98, a: 1)
+    public static let accentPurple = ColorRGBA(r: 0.56, g: 0.34, b: 0.96, a: 1)
+    public static let slateDark = ColorRGBA(r: 0.08, g: 0.09, b: 0.12, a: 1)
+}
+
+public struct Size2D: Codable, Equatable, Hashable, Sendable {
+    public var width: Double
+    public var height: Double
+
+    public init(width: Double, height: Double) {
+        self.width = width
+        self.height = height
+    }
+}
+
+public struct Rect2D: Codable, Equatable, Hashable, Sendable {
+    public var x: Double
+    public var y: Double
+    public var width: Double
+    public var height: Double
+
+    public init(x: Double, y: Double, width: Double, height: Double) {
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+    }
+}
+
+public struct Transform3D: Codable, Equatable, Hashable, Sendable {
+    public var x: Double
+    public var y: Double
+    public var z: Double
+    public var scaleX: Double
+    public var scaleY: Double
+    public var scaleZ: Double
+    public var rotationX: Double
+    public var rotationY: Double
+    public var rotationZ: Double
+    public var anchorX: Double
+    public var anchorY: Double
+    public var perspective: Double
+
+    public init(
+        x: Double = 0,
+        y: Double = 0,
+        z: Double = 0,
+        scaleX: Double = 1,
+        scaleY: Double = 1,
+        scaleZ: Double = 1,
+        rotationX: Double = 0,
+        rotationY: Double = 0,
+        rotationZ: Double = 0,
+        anchorX: Double = 0.5,
+        anchorY: Double = 0.5,
+        perspective: Double = 900
+    ) {
+        self.x = x
+        self.y = y
+        self.z = z
+        self.scaleX = scaleX
+        self.scaleY = scaleY
+        self.scaleZ = scaleZ
+        self.rotationX = rotationX
+        self.rotationY = rotationY
+        self.rotationZ = rotationZ
+        self.anchorX = anchorX
+        self.anchorY = anchorY
+        self.perspective = perspective
+    }
+
+    public static let identity = Transform3D()
+}
+
+public enum EasingPreset: String, Codable, CaseIterable, Sendable {
+    case linear
+    case easeIn
+    case easeOut
+    case easeInOut
+    case spring
+    case hold
+}
+
+public struct EasingCurve: Codable, Equatable, Hashable, Sendable {
+    public var preset: EasingPreset
+    public var cp1x: Double
+    public var cp1y: Double
+    public var cp2x: Double
+    public var cp2y: Double
+
+    public init(
+        preset: EasingPreset = .easeInOut,
+        cp1x: Double = 0.42,
+        cp1y: Double = 0.0,
+        cp2x: Double = 0.58,
+        cp2y: Double = 1.0
+    ) {
+        self.preset = preset
+        self.cp1x = cp1x
+        self.cp1y = cp1y
+        self.cp2x = cp2x
+        self.cp2y = cp2y
+    }
+
+    public func evaluate(progress t: Double) -> Double {
+        let clamped = max(0, min(1, t))
+        switch preset {
+        case .linear:
+            return clamped
+        case .hold:
+            return clamped >= 1.0 ? 1.0 : 0.0
+        case .easeIn:
+            return clamped * clamped
+        case .easeOut:
+            return 1.0 - (1.0 - clamped) * (1.0 - clamped)
+        case .easeInOut:
+            return clamped < 0.5
+                ? 2.0 * clamped * clamped
+                : 1.0 - pow(-2.0 * clamped + 2.0, 2.0) / 2.0
+        case .spring:
+            let p = clamped
+            return 1.0 - cos(p * .pi * 2.5) * exp(-4.5 * p)
+        }
+    }
+}
+
+public struct Keyframe<Value: Codable & Hashable & Sendable>: Codable, Hashable, Sendable, Identifiable {
+    public var id: UUID
+    public var time: Double
+    public var value: Value
+    public var easing: EasingCurve
+
+    public init(id: UUID = UUID(), time: Double, value: Value, easing: EasingCurve = EasingCurve()) {
+        self.id = id
+        self.time = time
+        self.value = value
+        self.easing = easing
+    }
+}
+
+public struct HSLRangeShift: Codable, Equatable, Hashable, Sendable {
+    public var hueShift: Double
+    public var saturationScale: Double
+    public var lightnessOffset: Double
+
+    public init(hueShift: Double = 0, saturationScale: Double = 1, lightnessOffset: Double = 0) {
+        self.hueShift = hueShift
+        self.saturationScale = saturationScale
+        self.lightnessOffset = lightnessOffset
+    }
+}
+
+public struct CurvePoint: Codable, Equatable, Hashable, Sendable {
+    public var x: Double
+    public var y: Double
+
+    public init(x: Double, y: Double) {
+        self.x = x
+        self.y = y
+    }
+}
+
+public struct ColorAdjustments: Codable, Equatable, Hashable, Sendable {
+    public var exposure: Double
+    public var contrast: Double
+    public var highlights: Double
+    public var shadows: Double
+    public var temperature: Double
+    public var tint: Double
+    public var saturation: Double
+    public var vibrance: Double
+    public var hslShifts: [String: HSLRangeShift]
+    public var levelsBlack: Double
+    public var levelsGamma: Double
+    public var levelsWhite: Double
+    public var toneCurvePoints: [CurvePoint]
+    public var colorBalanceShadowTint: ColorRGBA
+    public var colorBalanceHighlightTint: ColorRGBA
+    public var lutAssetID: UUID?
+    public var lutIntensity: Double
+
+    public init(
+        exposure: Double = 0,
+        contrast: Double = 1,
+        highlights: Double = 0,
+        shadows: Double = 0,
+        temperature: Double = 0,
+        tint: Double = 0,
+        saturation: Double = 1,
+        vibrance: Double = 0,
+        hslShifts: [String: HSLRangeShift] = [:],
+        levelsBlack: Double = 0,
+        levelsGamma: Double = 1,
+        levelsWhite: Double = 1,
+        toneCurvePoints: [CurvePoint] = [CurvePoint(x: 0, y: 0), CurvePoint(x: 0.5, y: 0.5), CurvePoint(x: 1, y: 1)],
+        colorBalanceShadowTint: ColorRGBA = .clear,
+        colorBalanceHighlightTint: ColorRGBA = .clear,
+        lutAssetID: UUID? = nil,
+        lutIntensity: Double = 1
+    ) {
+        self.exposure = exposure
+        self.contrast = contrast
+        self.highlights = highlights
+        self.shadows = shadows
+        self.temperature = temperature
+        self.tint = tint
+        self.saturation = saturation
+        self.vibrance = vibrance
+        self.hslShifts = hslShifts
+        self.levelsBlack = levelsBlack
+        self.levelsGamma = levelsGamma
+        self.levelsWhite = levelsWhite
+        self.toneCurvePoints = toneCurvePoints
+        self.colorBalanceShadowTint = colorBalanceShadowTint
+        self.colorBalanceHighlightTint = colorBalanceHighlightTint
+        self.lutAssetID = lutAssetID
+        self.lutIntensity = lutIntensity
+    }
+
+    public static let neutral = ColorAdjustments()
+
+    public var isNeutral: Bool {
+        self == .neutral
+    }
+}
+
+public struct RAWDevelopSettings: Codable, Equatable, Hashable, Sendable {
+    public var exposureEV: Double
+    public var temperature: Double
+    public var tint: Double
+    public var shadowBoost: Double
+    public var highlightRecovery: Double
+    public var luminanceNoiseReduction: Double
+    public var colorNoiseReduction: Double
+    public var sharpness: Double
+
+    public init(
+        exposureEV: Double = 0,
+        temperature: Double = 5500,
+        tint: Double = 0,
+        shadowBoost: Double = 0.25,
+        highlightRecovery: Double = 0.2,
+        luminanceNoiseReduction: Double = 0.1,
+        colorNoiseReduction: Double = 0.2,
+        sharpness: Double = 0.35
+    ) {
+        self.exposureEV = exposureEV
+        self.temperature = temperature
+        self.tint = tint
+        self.shadowBoost = shadowBoost
+        self.highlightRecovery = highlightRecovery
+        self.luminanceNoiseReduction = luminanceNoiseReduction
+        self.colorNoiseReduction = colorNoiseReduction
+        self.sharpness = sharpness
+    }
+}
+
+public enum EffectParamValue: Codable, Equatable, Hashable, Sendable {
+    case number(Double)
+    case bool(Bool)
+    case color(ColorRGBA)
+    case text(String)
+
+    public var doubleValue: Double {
+        if case .number(let v) = self { return v }
+        return 0
+    }
+
+    public var boolValue: Bool {
+        if case .bool(let v) = self { return v }
+        return false
+    }
+
+    public var colorValue: ColorRGBA {
+        if case .color(let c) = self { return c }
+        return .white
+    }
+
+    public var textValue: String {
+        if case .text(let s) = self { return s }
+        return ""
+    }
+}
+
+public struct EffectInstance: Codable, Equatable, Hashable, Sendable, Identifiable {
+    public var id: UUID
+    public var effectID: String
+    public var displayNameKey: String
+    public var isEnabled: Bool
+    public var parameters: [String: EffectParamValue]
+
+    public init(
+        id: UUID = UUID(),
+        effectID: String,
+        displayNameKey: String,
+        isEnabled: Bool = true,
+        parameters: [String: EffectParamValue] = [:]
+    ) {
+        self.id = id
+        self.effectID = effectID
+        self.displayNameKey = displayNameKey
+        self.isEnabled = isEnabled
+        self.parameters = parameters
+    }
+}
+
+public enum MaskKind: String, Codable, CaseIterable, Sendable {
+    case none
+    case rectangle
+    case ellipse
+    case linearGradient
+    case radialGradient
+    case brush
+
+    public var localizationKey: String { "mask.\(rawValue)" }
+}
+
+public struct BrushStrokePoint: Codable, Equatable, Hashable, Sendable {
+    public var x: Double
+    public var y: Double
+    public var radius: Double
+
+    public init(x: Double, y: Double, radius: Double = 24) {
+        self.x = x
+        self.y = y
+        self.radius = radius
+    }
+}
+
+public struct MaskSpec: Codable, Equatable, Hashable, Sendable {
+    public var kind: MaskKind
+    public var inverted: Bool
+    public var feather: Double
+    public var bounds: Rect2D
+    public var brushPoints: [BrushStrokePoint]
+
+    public init(
+        kind: MaskKind = .none,
+        inverted: Bool = false,
+        feather: Double = 12,
+        bounds: Rect2D = Rect2D(x: 0.15, y: 0.15, width: 0.7, height: 0.7),
+        brushPoints: [BrushStrokePoint] = []
+    ) {
+        self.kind = kind
+        self.inverted = inverted
+        self.feather = feather
+        self.bounds = bounds
+        self.brushPoints = brushPoints
+    }
+}
