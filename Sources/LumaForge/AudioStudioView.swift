@@ -127,6 +127,16 @@ struct AudioStudioView: View {
             .frame(width: 68)
             .help("\(vm.l10n.t("audio.view.waveform")) / \(vm.l10n.t("audio.view.spectrogram"))")
 
+            StudioIconButton(
+                systemImage: "point.topleft.down.to.point.bottomright.curvepath",
+                size: 26,
+                isActive: vm.showAudioAutomation,
+                activeColor: .yellow,
+                helpText: vm.l10n.t("audio.automation")
+            ) {
+                vm.showAudioAutomation.toggle()
+            }
+
             Menu {
                 Button(vm.l10n.t("action.addAudioTrack")) { vm.addAudioTrack() }
                 Button(vm.l10n.t("action.addMIDITrack")) { vm.addMIDITrack() }
@@ -248,6 +258,9 @@ struct AudioStudioView: View {
                             .onTapGesture { vm.selectedAudioTrackID = track.id }
                             .contextMenu {
                                 Button(vm.l10n.t("common.duplicate")) { vm.duplicateAudioTrack(id: track.id) }
+                                if !track.volumeAutomation.isEmpty {
+                                    Button("\(vm.l10n.t("audio.automation")) ×") { vm.clearAudioVolumeAutomation(trackID: track.id) }
+                                }
                                 Button(vm.l10n.t("common.delete"), role: .destructive) { vm.deleteAudioTrack(id: track.id) }
                             }
 
@@ -271,20 +284,46 @@ struct AudioStudioView: View {
                                             .offset(x: geo.size.width * ratio)
                                     }
 
+                                    // Volume Automation Curve Overlay
+                                    if vm.showAudioAutomation {
+                                        AudioVolumeAutomationOverlay(
+                                            track: track,
+                                            duration: max(1.0, doc.durationSeconds),
+                                            size: geo.size
+                                        )
+                                    }
+
                                     // Playhead line
                                     let ratio = min(1.0, vm.audioPlayhead / max(1.0, doc.durationSeconds))
                                     Rectangle()
                                         .fill(Color.orange)
                                         .frame(width: 2)
                                         .offset(x: geo.size.width * ratio)
+                                        .allowsHitTesting(false)
                                 }
                                 .contentShape(Rectangle())
                                 .gesture(
                                     DragGesture(minimumDistance: 0)
                                         .onChanged { val in
                                             vm.selectedAudioTrackID = track.id
-                                            let r = max(0, min(1, val.location.x / max(1, geo.size.width)))
-                                            vm.audioPlayhead = r * doc.durationSeconds
+                                            if vm.showAudioAutomation {
+                                                let rX = max(0, min(1, val.location.x / max(1, geo.size.width)))
+                                                let rY = max(0, min(1, 1.0 - val.location.y / max(1, geo.size.height)))
+                                                vm.upsertAudioVolumeAutomation(
+                                                    trackID: track.id,
+                                                    at: rX * max(1.0, doc.durationSeconds),
+                                                    value: rY * 1.5,
+                                                    commit: false
+                                                )
+                                            } else {
+                                                let r = max(0, min(1, val.location.x / max(1, geo.size.width)))
+                                                vm.audioPlayhead = r * doc.durationSeconds
+                                            }
+                                        }
+                                        .onEnded { _ in
+                                            if vm.showAudioAutomation {
+                                                vm.commitInteractiveEdit()
+                                            }
                                         }
                                 )
                             }
@@ -527,6 +566,43 @@ private struct VUMeterBar: View {
             }
         }
         .frame(height: 5)
+    }
+}
+
+private struct AudioVolumeAutomationOverlay: View {
+    let track: AudioTrack
+    let duration: Double
+    let size: CGSize
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Path { path in
+                let steps = 48
+                for s in 0...steps {
+                    let frac = Double(s) / Double(steps)
+                    let t = frac * duration
+                    let vol = max(0, min(1.5, KeyframeEvaluator.evaluate(track.volumeAutomation, at: t, fallback: track.volume)))
+                    let pt = CGPoint(
+                        x: CGFloat(frac) * size.width,
+                        y: (1.0 - CGFloat(vol / 1.5)) * size.height
+                    )
+                    if s == 0 { path.move(to: pt) } else { path.addLine(to: pt) }
+                }
+            }
+            .stroke(Color.yellow, lineWidth: 1.8)
+            .allowsHitTesting(false)
+
+            ForEach(track.volumeAutomation) { kf in
+                let x = CGFloat(max(0, min(1, kf.time / duration))) * size.width
+                let y = (1.0 - CGFloat(max(0, min(1.5, kf.value)) / 1.5)) * size.height
+                Circle()
+                    .fill(Color.yellow)
+                    .overlay(Circle().stroke(Color.black, lineWidth: 1))
+                    .frame(width: 8, height: 8)
+                    .position(x: x, y: y)
+                    .allowsHitTesting(false)
+            }
+        }
     }
 }
 

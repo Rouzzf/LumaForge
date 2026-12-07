@@ -155,6 +155,49 @@ public enum TimelineMath {
         }
         return true
     }
+
+    /// Shifts a batch of unlocked clips horizontally while preserving their relative offsets and clamping at 0s.
+    @discardableResult
+    public static func shiftClips(
+        ids: Set<UUID>,
+        deltaSeconds: Double,
+        in document: inout VideoDocument
+    ) -> Bool {
+        guard !ids.isEmpty else { return false }
+        var targets: [(trackIdx: Int, clipIdx: Int)] = []
+        var minStart = Double.greatestFiniteMagnitude
+        for tIdx in document.tracks.indices where !document.tracks[tIdx].isLocked {
+            for cIdx in document.tracks[tIdx].clips.indices {
+                let clip = document.tracks[tIdx].clips[cIdx]
+                if ids.contains(clip.id) {
+                    targets.append((tIdx, cIdx))
+                    minStart = min(minStart, clip.startTime)
+                }
+            }
+        }
+        guard !targets.isEmpty else { return false }
+        let effectiveDelta = max(-minStart, deltaSeconds)
+        var touchedTracks: Set<Int> = []
+        for target in targets {
+            document.tracks[target.trackIdx].clips[target.clipIdx].startTime += effectiveDelta
+            touchedTracks.insert(target.trackIdx)
+        }
+        for tIdx in touchedTracks {
+            document.tracks[tIdx].clips.sort { $0.startTime < $1.startTime }
+        }
+        return true
+    }
+}
+
+public enum LayerAlignment: String, CaseIterable, Sendable {
+    case left
+    case centerH
+    case right
+    case top
+    case centerV
+    case bottom
+
+    public var localizationKey: String { "align.\(rawValue)" }
 }
 
 public enum ImageMath {
@@ -176,6 +219,83 @@ public enum ImageMath {
         for idx in document.layers.indices {
             document.layers[idx].transform.x -= shiftX
             document.layers[idx].transform.y -= shiftY
+        }
+    }
+
+    /// Aligns one layer relative to canvas bounds, or multiple selected layers relative to their collective union bounding box.
+    public static func alignLayers(
+        ids: Set<UUID>,
+        alignment: LayerAlignment,
+        in document: inout ImageDocument
+    ) {
+        let targetIndices = document.layers.indices.filter { idx in
+            let l = document.layers[idx]
+            return ids.contains(l.id) && !l.isLocked && l.kind != .adjustment
+        }
+        guard !targetIndices.isEmpty else { return }
+
+        let docW = Double(max(1, document.width))
+        let docH = Double(max(1, document.height))
+
+        func box(for layer: ImageLayer) -> (cx: Double, cy: Double, w: Double, h: Double) {
+            var baseW = docW * 0.72
+            var baseH = docH * 0.72
+            switch layer.kind {
+            case .shape:
+                if let s = layer.shapeSpec { baseW = s.width; baseH = s.height }
+            case .text:
+                if let t = layer.textSpec {
+                    let lines = max(1, t.text.split(separator: "\n").count)
+                    let maxChars = t.text.split(separator: "\n").map(\.count).max() ?? 6
+                    baseW = min(docW * 0.9, max(180, Double(maxChars) * t.fontSize * 0.62))
+                    baseH = min(docH * 0.9, max(80, Double(lines) * t.fontSize * 1.35))
+                }
+            case .model3D:
+                let side = min(docW, docH) * 0.52
+                baseW = side
+                baseH = side
+            default:
+                break
+            }
+            let w = baseW * max(0.1, layer.transform.scaleX)
+            let h = baseH * max(0.1, layer.transform.scaleY)
+            return (docW * 0.5 + layer.transform.x, docH * 0.5 + layer.transform.y, w, h)
+        }
+
+        let boxes = targetIndices.map { box(for: document.layers[$0]) }
+        let refMinX: Double
+        let refMaxX: Double
+        let refMinY: Double
+        let refMaxY: Double
+
+        if targetIndices.count == 1 {
+            refMinX = 0
+            refMaxX = docW
+            refMinY = 0
+            refMaxY = docH
+        } else {
+            refMinX = boxes.map { $0.cx - $0.w * 0.5 }.min() ?? 0
+            refMaxX = boxes.map { $0.cx + $0.w * 0.5 }.max() ?? docW
+            refMinY = boxes.map { $0.cy - $0.h * 0.5 }.min() ?? 0
+            refMaxY = boxes.map { $0.cy + $0.h * 0.5 }.max() ?? docH
+        }
+
+        for (pos, layerIdx) in targetIndices.enumerated() {
+            let b = boxes[pos]
+            switch alignment {
+            case .left:
+                document.layers[layerIdx].transform.x = (refMinX + b.w * 0.5) - docW * 0.5
+            case .centerH:
+                document.layers[layerIdx].transform.x = ((refMinX + refMaxX) * 0.5) - docW * 0.5
+            case .right:
+                document.layers[layerIdx].transform.x = (refMaxX - b.w * 0.5) - docW * 0.5
+            case .top:
+                document.layers[layerIdx].transform.y = (refMaxY - b.h * 0.5) - docH * 0.5
+            case .centerV:
+                document.layers[layerIdx].transform.y = ((refMinY + refMaxY) * 0.5) - docH * 0.5
+            case .bottom:
+                document.layers[layerIdx].transform.y = (refMinY + b.h * 0.5) - docH * 0.5
+            }
         }
     }
 }

@@ -373,5 +373,17 @@
   "recovery.restore": "立即恢复",
   "recovery.dismiss": "忽略",
   "export.cancel": "取消导出",
-  "keyframe.curve": "曲线"
+  "keyframe.curve": "曲线",
+  "video.proxyToggle": "启用代理加速播放",
+  "video.generateProxies": "生成 720p 代理媒体",
+  "audio.automation": "音量包络线自动化",
+  "align.left": "左对齐",
+  "align.centerH": "水平居中对齐",
+  "align.right": "右对齐",
+  "align.top": "顶部对齐",
+  "align.centerV": "垂直居中对齐",
+  "align.bottom": "底部对齐",
+  "quit.unsavedTitle": "有未保存的工程更改",
+  "quit.unsavedMessage": "退出 LumaForge 前是否保存当前项目修改？",
+  "quit.dontSave": "不保存"
 }

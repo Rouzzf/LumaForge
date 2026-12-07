@@ -60,6 +60,7 @@ public final class StudioViewModel {
     // Image Studio State
     public var activeImageTool: ImageTool = .select
     public var selectedLayerID: UUID?
+    public var selectedLayerIDs: Set<UUID> = []
     public var canvasZoom: Double = 1.0
     public var canvasPan: CGSize = .zero
     public var showCanvasGrid: Bool = false
@@ -80,10 +81,12 @@ public final class StudioViewModel {
     public var audioPlayhead: Double = 0
     public var audioViewMode: Int = 0 // 0 = Waveform, 1 = Spectrogram
     public var audioBottomTab: Int = 0 // 0 = Piano Roll, 1 = Mixer & DSP
+    public var showAudioAutomation: Bool = false
     public var waveformCache: [UUID: WaveformAnalysis] = [:]
 
     // Video Studio State
     public var selectedVideoClipID: UUID?
+    public var selectedVideoClipIDs: Set<UUID> = []
     public var videoPlayhead: Double = 0
     public var isVideoPlaying: Bool = false
     public var isSnappingEnabled: Bool = true
@@ -91,6 +94,8 @@ public final class StudioViewModel {
     public var videoRenderVersion: Int = 0
     public var clipThumbnails: [UUID: [CGImage]] = [:]
     public var timelineZoom: Double = 70.0 // pixels per second
+    public var useProxyMedia: Bool = false
+    public var isGeneratingProxies: Bool = false
 
     // Export & Recovery State
     public var isExporting: Bool = false
@@ -684,6 +689,36 @@ public final class StudioViewModel {
         refreshAudioWaveforms()
     }
 
+    public func upsertAudioVolumeAutomation(trackID: UUID, at time: Double, value: Double, commit: Bool = true) {
+        let clampedVal = max(0.0, min(1.5, value))
+        let clampedTime = max(0.0, time)
+        let mutation: (inout LumaProject) -> Void = { proj in
+            let docIdx = proj.audioDocuments.firstIndex(where: { $0.id == proj.activeAudioDocID }) ?? 0
+            guard docIdx < proj.audioDocuments.count,
+                  let tIdx = proj.audioDocuments[docIdx].tracks.firstIndex(where: { $0.id == trackID }) else { return }
+            KeyframeEvaluator.upsert(
+                value: clampedVal,
+                at: clampedTime,
+                in: &proj.audioDocuments[docIdx].tracks[tIdx].volumeAutomation,
+                tolerance: 0.12
+            )
+        }
+        if commit {
+            mutateProject(actionKey: "audio.automation", mutation)
+        } else {
+            mutateWithoutRecording(mutation)
+        }
+    }
+
+    public func clearAudioVolumeAutomation(trackID: UUID) {
+        mutateProject(actionKey: "audio.automation") { proj in
+            let docIdx = proj.audioDocuments.firstIndex(where: { $0.id == proj.activeAudioDocID }) ?? 0
+            guard docIdx < proj.audioDocuments.count,
+                  let tIdx = proj.audioDocuments[docIdx].tracks.firstIndex(where: { $0.id == trackID }) else { return }
+            proj.audioDocuments[docIdx].tracks[tIdx].volumeAutomation.removeAll()
+        }
+    }
+
     public func updateSelectedAudioTrack(_ mutate: (inout AudioTrack) -> Void) {
         guard let id = selectedAudioTrackID else { return }
         mutateProject(actionKey: "audio.tab.mixer") { proj in
@@ -732,7 +767,47 @@ public final class StudioViewModel {
         guard let doc = activeVideoDocument else {
             return CIImage(color: .black).cropped(to: CGRect(x: 0, y: 0, width: 1920, height: 1080))
         }
-        return videoPipeline.frame(document: doc, project: project, packageURL: packageURL, at: videoPlayhead)
+        return videoPipeline.frame(
+            document: doc,
+            project: project,
+            packageURL: packageURL,
+            at: videoPlayhead,
+            useProxyMedia: useProxyMedia
+        )
+    }
+
+    public func generateProxiesForVideoTimeline() {
+        guard !isGeneratingProxies, let doc = activeVideoDocument else { return }
+        guard let pkg = try? ensureTemporaryPackageIfNeeded() else { return }
+
+        var targets: [(UUID, URL)] = []
+        let store = ProjectPackageStore()
+        for track in doc.tracks {
+            for clip in track.clips {
+                if case .videoAsset(let assetID) = clip.sourceKind,
+                   let entry = project.asset(id: assetID),
+                   !ProxyMediaManager.shared.hasProxy(for: assetID, in: pkg) {
+                    targets.append((assetID, store.resolveAssetURL(entry, in: pkg)))
+                }
+            }
+        }
+        guard !targets.isEmpty else {
+            useProxyMedia = true
+            statusMessage = l10n.t("video.proxyToggle")
+            return
+        }
+        isGeneratingProxies = true
+        Task {
+            for (assetID, srcURL) in targets {
+                let destURL = ProxyMediaManager.shared.proxyURL(for: assetID, in: pkg)
+                _ = try? await ProxyMediaManager.shared.generateProxy(sourceURL: srcURL, destinationURL: destURL)
+            }
+            self.isGeneratingProxies = false
+            self.useProxyMedia = true
+            self.videoPipeline.invalidateCache()
+            self.refreshVideoPreview()
+            self.statusMessage = self.l10n.t("video.proxyToggle")
+        }
     }
 
     public func toggleVideoPlayback() {
@@ -789,7 +864,8 @@ public final class StudioViewModel {
                         project: self.project,
                         packageURL: self.packageURL,
                         from: self.videoPlayhead,
-                        frameCount: 8
+                        frameCount: 8,
+                        useProxyMedia: self.useProxyMedia
                     )
                 }
 
@@ -1182,6 +1258,32 @@ public final class StudioViewModel {
         cropRect = Rect2D(x: 0.1, y: 0.1, width: 0.8, height: 0.8)
         activeImageTool = .select
         canvasPan = .zero
+    }
+
+    public func alignSelectedLayers(_ alignment: LayerAlignment) {
+        var ids = selectedLayerIDs
+        if ids.isEmpty, let primary = selectedLayerID {
+            ids.insert(primary)
+        }
+        guard !ids.isEmpty else { return }
+        mutateProject(actionKey: alignment.localizationKey) { proj in
+            let docIdx = proj.imageDocuments.firstIndex(where: { $0.id == proj.activeImageDocID }) ?? 0
+            guard docIdx < proj.imageDocuments.count else { return }
+            ImageMath.alignLayers(ids: ids, alignment: alignment, in: &proj.imageDocuments[docIdx])
+        }
+    }
+
+    public func batchShiftSelectedClips(deltaSeconds: Double) {
+        var ids = selectedVideoClipIDs
+        if ids.isEmpty, let primary = selectedVideoClipID {
+            ids.insert(primary)
+        }
+        guard !ids.isEmpty else { return }
+        mutateProject(actionKey: "menu.edit") { proj in
+            let docIdx = proj.videoDocuments.firstIndex(where: { $0.id == proj.activeVideoDocID }) ?? 0
+            guard docIdx < proj.videoDocuments.count else { return }
+            _ = TimelineMath.shiftClips(ids: ids, deltaSeconds: deltaSeconds, in: &proj.videoDocuments[docIdx])
+        }
     }
 
     public func toggleKeyframe(property: KeyframeProperty) {

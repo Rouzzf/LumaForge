@@ -16,7 +16,8 @@ public final class TimelineCompositor: @unchecked Sendable {
         document: VideoDocument,
         project: LumaProject?,
         packageURL: URL?,
-        at time: Double
+        at time: Double,
+        useProxyMedia: Bool = false
     ) -> CIImage {
         let extent = CGRect(x: 0, y: 0, width: max(2, document.width), height: max(2, document.height))
         let bg = document.backgroundColor
@@ -40,7 +41,8 @@ public final class TimelineCompositor: @unchecked Sendable {
                     extent: extent,
                     project: project,
                     packageURL: packageURL,
-                    timelineTime: time
+                    timelineTime: time,
+                    useProxyMedia: useProxyMedia
                 ) else { continue }
 
                 if !clip.colorAdjustments.isNeutral {
@@ -105,9 +107,10 @@ public final class TimelineCompositor: @unchecked Sendable {
         document: VideoDocument,
         project: LumaProject?,
         packageURL: URL?,
-        at time: Double
+        at time: Double,
+        useProxyMedia: Bool = false
     ) -> CGImage? {
-        let ci = renderFrame(document: document, project: project, packageURL: packageURL, at: time)
+        let ci = renderFrame(document: document, project: project, packageURL: packageURL, at: time, useProxyMedia: useProxyMedia)
         let cs = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         return renderEngine.ciContext.createCGImage(ci, from: ci.extent, format: .RGBA8, colorSpace: cs)
     }
@@ -117,7 +120,8 @@ public final class TimelineCompositor: @unchecked Sendable {
         extent: CGRect,
         project: LumaProject?,
         packageURL: URL?,
-        timelineTime: Double
+        timelineTime: Double,
+        useProxyMedia: Bool
     ) -> CIImage? {
         let localTime = timelineTime - clip.startTime
         let sourceTime = clip.trimIn + (clip.isReversed ? max(0, clip.duration - localTime) : localTime) * max(0.1, clip.speed)
@@ -125,7 +129,12 @@ public final class TimelineCompositor: @unchecked Sendable {
         switch clip.sourceKind {
         case .videoAsset(let assetID):
             guard let project, let pkgURL = packageURL, let entry = project.asset(id: assetID) else { return nil }
-            let url = ProjectPackageStore().resolveAssetURL(entry, in: pkgURL)
+            let url = ProxyMediaManager.shared.resolvePlaybackURL(
+                assetID: assetID,
+                entry: entry,
+                in: pkgURL,
+                preferProxy: useProxyMedia
+            )
             guard let frame = mediaStore.frameImage(url: url, atSeconds: sourceTime) else { return nil }
             return fitToCanvas(frame, extent: extent)
 

@@ -92,16 +92,15 @@ public enum AudioOfflineMixer {
             }
 
             AudioDSPProcessor.process(effects: track.effects, left: &trackL, right: &trackR, sampleRate: sampleRate)
-
-            let vol = Float(track.volume)
-            let pan = Float(max(-1.0, min(1.0, track.pan)))
-            let panL = cos((pan + 1.0) * 0.25 * .pi)
-            let panR = sin((pan + 1.0) * 0.25 * .pi)
-
-            for i in 0..<totalFrames {
-                masterL[i] += trackL[i] * vol * panL
-                masterR[i] += trackR[i] * vol * panR
-            }
+            mixTrackWithVolumeAutomation(
+                track: track,
+                trackL: trackL,
+                trackR: trackR,
+                into: &masterL,
+                masterR: &masterR,
+                startTime: 0,
+                sampleRate: sampleRate
+            )
         }
 
         // Master soft limiter
@@ -185,16 +184,15 @@ public enum AudioOfflineMixer {
             }
 
             AudioDSPProcessor.process(effects: track.effects, left: &trackL, right: &trackR, sampleRate: sampleRate)
-
-            let vol = Float(track.volume)
-            let pan = Float(max(-1.0, min(1.0, track.pan)))
-            let panL = cos((pan + 1.0) * 0.25 * .pi)
-            let panR = sin((pan + 1.0) * 0.25 * .pi)
-
-            for i in 0..<totalFrames {
-                masterL[i] += trackL[i] * vol * panL
-                masterR[i] += trackR[i] * vol * panR
-            }
+            mixTrackWithVolumeAutomation(
+                track: track,
+                trackL: trackL,
+                trackR: trackR,
+                into: &masterL,
+                masterR: &masterR,
+                startTime: startTime,
+                sampleRate: sampleRate
+            )
         }
 
         for i in 0..<totalFrames {
@@ -202,6 +200,48 @@ public enum AudioOfflineMixer {
             masterR[i] = tanh(masterR[i])
         }
         return (masterL, masterR, sampleRate)
+    }
+
+    private static func mixTrackWithVolumeAutomation(
+        track: AudioTrack,
+        trackL: [Float],
+        trackR: [Float],
+        into masterL: inout [Float],
+        masterR: inout [Float],
+        startTime: Double,
+        sampleRate: Double
+    ) {
+        let totalFrames = min(trackL.count, masterL.count)
+        let pan = Float(max(-1.0, min(1.0, track.pan)))
+        let panL = cos((pan + 1.0) * 0.25 * .pi)
+        let panR = sin((pan + 1.0) * 0.25 * .pi)
+
+        if track.volumeAutomation.isEmpty {
+            let vol = Float(track.volume)
+            for i in 0..<totalFrames {
+                masterL[i] += trackL[i] * vol * panL
+                masterR[i] += trackR[i] * vol * panR
+            }
+            return
+        }
+
+        let blockSize = 64
+        var idx = 0
+        while idx < totalFrames {
+            let end = min(totalFrames, idx + blockSize)
+            let t0 = startTime + Double(idx) / sampleRate
+            let t1 = startTime + Double(end) / sampleRate
+            let v0 = Float(max(0.0, min(2.0, KeyframeEvaluator.evaluate(track.volumeAutomation, at: t0, fallback: track.volume))))
+            let v1 = Float(max(0.0, min(2.0, KeyframeEvaluator.evaluate(track.volumeAutomation, at: t1, fallback: track.volume))))
+            let span = max(1, end - idx)
+            for j in idx..<end {
+                let frac = Float(j - idx) / Float(span)
+                let vol = v0 + (v1 - v0) * frac
+                masterL[j] += trackL[j] * vol * panL
+                masterR[j] += trackR[j] * vol * panR
+            }
+            idx = end
+        }
     }
 
     public static func readStereoSamples(from url: URL, targetSampleRate: Double) -> (left: [Float], right: [Float])? {

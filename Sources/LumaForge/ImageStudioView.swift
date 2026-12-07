@@ -322,8 +322,47 @@ struct ImageStudioView: View {
 
             Divider()
 
+            HStack(spacing: 4) {
+                alignmentButton("align.horizontal.left", alignment: .left)
+                alignmentButton("align.horizontal.center", alignment: .centerH)
+                alignmentButton("align.horizontal.right", alignment: .right)
+                Divider().frame(height: 14)
+                alignmentButton("align.vertical.top", alignment: .top)
+                alignmentButton("align.vertical.center", alignment: .centerV)
+                alignmentButton("align.vertical.bottom", alignment: .bottom)
+                Spacer()
+                if vm.selectedLayerIDs.count > 1 {
+                    Text("\(vm.selectedLayerIDs.count)")
+                        .font(.system(size: 10, design: .monospaced))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(Capsule().fill(Color.accentColor.opacity(0.2)))
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5)
+
+            Divider()
+
             let layers = (vm.activeImageDocument?.layers ?? []).reversed()
-            List(Array(layers), selection: $vm.selectedLayerID) { layer in
+            List(Array(layers), selection: Binding<Set<UUID>>(
+                get: {
+                    if !vm.selectedLayerIDs.isEmpty { return vm.selectedLayerIDs }
+                    return vm.selectedLayerID.map { Set([$0]) } ?? []
+                },
+                set: { newSelection in
+                    vm.selectedLayerIDs = newSelection
+                    if let first = newSelection.first {
+                        if let current = vm.selectedLayerID, newSelection.contains(current) {
+                            // keep primary inspector layer if still inside multi-selection
+                        } else {
+                            vm.selectedLayerID = first
+                        }
+                    } else {
+                        vm.selectedLayerID = nil
+                    }
+                }
+            )) { layer in
                 HStack(spacing: 7) {
                     Button {
                         toggleLayerVisibility(layer.id)
@@ -375,6 +414,18 @@ struct ImageStudioView: View {
                 }
             }
         }
+    }
+
+    private func alignmentButton(_ systemImage: String, alignment: LayerAlignment) -> some View {
+        Button {
+            vm.alignSelectedLayers(alignment)
+        } label: {
+            Image(systemName: systemImage)
+                .font(.system(size: 10.5))
+                .foregroundStyle(.secondary)
+        }
+        .buttonStyle(.plain)
+        .help(vm.l10n.t(alignment.localizationKey))
     }
 
     private func toggleLayerVisibility(_ id: UUID) {

@@ -109,6 +109,28 @@ struct VideoStudioView: View {
             ) {
                 vm.captureVideoFrameToImageStudio()
             }
+
+            Divider().frame(height: 14)
+
+            StudioIconButton(
+                systemImage: "bolt.circle",
+                size: 24,
+                isActive: vm.useProxyMedia,
+                activeColor: .yellow,
+                helpText: vm.l10n.t("video.proxyToggle")
+            ) {
+                vm.useProxyMedia.toggle()
+                vm.videoPipeline.invalidateCache()
+                vm.refreshVideoPreview()
+            }
+            StudioIconButton(
+                systemImage: vm.isGeneratingProxies ? "hourglass" : "film.circle",
+                size: 24,
+                helpText: vm.l10n.t("video.generateProxies")
+            ) {
+                vm.generateProxiesForVideoTimeline()
+            }
+            .disabled(vm.isGeneratingProxies)
         }
         .padding(.horizontal, 10)
         .frame(height: 34)
@@ -440,15 +462,24 @@ struct VideoStudioView: View {
 
     private var subtitleInspector: some View {
         InspectorCard(title: vm.l10n.t("video.subtitles"), initiallyExpanded: false) {
-            Button(vm.l10n.t("video.addSubtitle")) {
-                vm.mutateProject(actionKey: "video.addSubtitle") { proj in
-                    let idx = proj.videoDocuments.firstIndex(where: { $0.id == proj.activeVideoDocID }) ?? 0
-                    proj.videoDocuments[idx].subtitles.append(
-                        SubtitleCue(startTime: vm.videoPlayhead, endTime: vm.videoPlayhead + 2.5, text: "New Subtitle")
-                    )
+            HStack(spacing: 6) {
+                Button(vm.l10n.t("video.addSubtitle")) {
+                    vm.mutateProject(actionKey: "video.addSubtitle") { proj in
+                        let idx = proj.videoDocuments.firstIndex(where: { $0.id == proj.activeVideoDocID }) ?? 0
+                        proj.videoDocuments[idx].subtitles.append(
+                            SubtitleCue(startTime: vm.videoPlayhead, endTime: vm.videoPlayhead + 2.5, text: "New Subtitle")
+                        )
+                    }
                 }
+                .controlSize(.small)
+
+                Button {
+                    vm.runAIAutoCaptions()
+                } label: {
+                    Label(vm.l10n.t("ai.autoCaptions"), systemImage: "waveform.badge.magnifyingglass")
+                }
+                .controlSize(.small)
             }
-            .controlSize(.small)
 
             if let doc = vm.activeVideoDocument {
                 ForEach(doc.subtitles) { cue in

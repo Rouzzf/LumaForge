@@ -16,6 +16,8 @@ enum LumaForgeEntry {
     }
 }
 
+import LumaLocalization
+
 struct LumaForgeMainApp: App {
     @NSApplicationDelegateAdaptor(LumaAppDelegate.self) var appDelegate
     @State private var vm = StudioViewModel()
@@ -101,6 +103,9 @@ struct LumaForgeMainApp: App {
 
 @MainActor
 final class LumaAppDelegate: NSObject, NSApplicationDelegate {
+    var shouldConfirmQuit: (() -> Bool)?
+    var onSaveBeforeQuit: (() -> Void)?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
@@ -108,6 +113,30 @@ final class LumaAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         true
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard shouldConfirmQuit?() == true else {
+            return .terminateNow
+        }
+        let l10n = LocalizationManager.shared
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = l10n.t("quit.unsavedTitle")
+        alert.informativeText = l10n.t("quit.unsavedMessage")
+        alert.addButton(withTitle: l10n.t("menu.save"))
+        alert.addButton(withTitle: l10n.t("quit.dontSave"))
+        alert.addButton(withTitle: l10n.t("common.cancel"))
+
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            onSaveBeforeQuit?()
+            return (shouldConfirmQuit?() == true) ? .terminateCancel : .terminateNow
+        case .alertSecondButtonReturn:
+            return .terminateNow
+        default:
+            return .terminateCancel
+        }
     }
 }
 
@@ -213,6 +242,13 @@ struct StudioRootView: View {
         }
         .sheet(isPresented: $vm.showShortcutsSheet) {
             ShortcutCheatSheetView(vm: vm)
+        }
+        .onAppear {
+            let model = vm
+            if let delegate = NSApp.delegate as? LumaAppDelegate {
+                delegate.shouldConfirmQuit = { [weak model] in model?.hasUnsavedChanges ?? false }
+                delegate.onSaveBeforeQuit = { [weak model] in model?.saveProject() }
+            }
         }
     }
 }

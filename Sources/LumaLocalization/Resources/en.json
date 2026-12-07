@@ -373,5 +373,17 @@
   "recovery.restore": "Restore",
   "recovery.dismiss": "Dismiss",
   "export.cancel": "Cancel Export",
-  "keyframe.curve": "Curve"
+  "keyframe.curve": "Curve",
+  "video.proxyToggle": "Use Proxy Playback",
+  "video.generateProxies": "Generate 720p Proxies",
+  "audio.automation": "Volume Automation",
+  "align.left": "Align Left",
+  "align.centerH": "Align Center Horizontally",
+  "align.right": "Align Right",
+  "align.top": "Align Top",
+  "align.centerV": "Align Center Vertically",
+  "align.bottom": "Align Bottom",
+  "quit.unsavedTitle": "You have unsaved changes",
+  "quit.unsavedMessage": "Do you want to save changes to your LumaForge project before quitting?",
+  "quit.dontSave": "Don't Save"
 }

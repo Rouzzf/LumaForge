@@ -151,6 +151,8 @@ cat > "$CONTENTS/Info.plist" <<'PLIST'
     <true/>
     <key>NSMicrophoneUsageDescription</key>
     <string>LumaForge uses your microphone to record voiceovers and instruments in the Audio Studio.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>LumaForge uses on-device speech recognition to automatically transcribe captions for video timelines.</string>
     <key>CFBundleDocumentTypes</key>
     <array>
         <dict>

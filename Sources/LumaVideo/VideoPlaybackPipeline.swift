@@ -27,11 +27,12 @@ public final class VideoPlaybackPipeline: @unchecked Sendable {
         document: VideoDocument,
         project: LumaProject?,
         packageURL: URL?,
-        at time: Double
+        at time: Double,
+        useProxyMedia: Bool = false
     ) -> CIImage {
         let fps = max(12.0, min(60.0, document.fps))
         let quantizedIdx = Int((max(0, time) * fps).rounded())
-        let key = "\(document.id.uuidString)#\(quantizedIdx)" as NSString
+        let key = "\(document.id.uuidString)#\(quantizedIdx)#\(useProxyMedia ? 1 : 0)" as NSString
 
         if let cached = frameCache.object(forKey: key) {
             return cached.image
@@ -42,7 +43,8 @@ public final class VideoPlaybackPipeline: @unchecked Sendable {
             document: document,
             project: project,
             packageURL: packageURL,
-            at: quantizedTime
+            at: quantizedTime,
+            useProxyMedia: useProxyMedia
         )
         frameCache.setObject(CachedCompositeFrame(image: rendered), forKey: key)
         return rendered
@@ -54,7 +56,8 @@ public final class VideoPlaybackPipeline: @unchecked Sendable {
         project: LumaProject?,
         packageURL: URL?,
         from startTime: Double,
-        frameCount: Int = 12
+        frameCount: Int = 12,
+        useProxyMedia: Bool = false
     ) {
         prefetchTask?.cancel()
         let fps = max(12.0, min(60.0, document.fps))
@@ -65,7 +68,7 @@ public final class VideoPlaybackPipeline: @unchecked Sendable {
                 if Task.isCancelled { return }
                 let t = startTime + Double(offset) / fps
                 if t > docDuration { return }
-                _ = self.frame(document: document, project: project, packageURL: packageURL, at: t)
+                _ = self.frame(document: document, project: project, packageURL: packageURL, at: t, useProxyMedia: useProxyMedia)
             }
         }
     }
