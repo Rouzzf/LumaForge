@@ -13,6 +13,8 @@ import UniformTypeIdentifiers
 
 public enum ImageTool: String, CaseIterable, Sendable {
     case select
+    case brush
+    case eraser
     case text
     case shape
     case model3D
@@ -29,6 +31,8 @@ public final class StudioViewModel {
     public let renderEngine = RenderEngine.shared
     public let audioEngine = AudioEngineManager()
     public let compositor = TimelineCompositor()
+    public let videoPipeline: VideoPlaybackPipeline
+    public let autosave = AutosaveManager()
     public let pluginManager = PluginManager.shared
     public let videoExporter = VideoExporter()
 
@@ -63,6 +67,10 @@ public final class StudioViewModel {
     public var snapGuideY: Bool = false
     public var rgbHistogram: RGBHistogramData = .empty
     public var imageRenderVersion: Int = 0
+    public var brushSize: Double = 28
+    public var brushHardness: Double = 0.72
+    public var brushColor: ColorRGBA = ColorRGBA(r: 0.25, g: 0.72, b: 1.0, a: 1)
+    public var editingTextInline: Bool = false
 
     // Audio Studio State
     public var selectedAudioTrackID: UUID?
@@ -77,6 +85,8 @@ public final class StudioViewModel {
     public var isVideoPlaying: Bool = false
     public var isSnappingEnabled: Bool = true
     public var videoPreviewImage: CGImage?
+    public var videoRenderVersion: Int = 0
+    public var clipThumbnails: [UUID: [CGImage]] = [:]
     public var timelineZoom: Double = 70.0 // pixels per second
 
     // Export State
@@ -84,9 +94,11 @@ public final class StudioViewModel {
     public var exportProgress: Double = 0
 
     private var playbackTimer: Timer?
+    private var activePaintStrokeID: UUID?
 
     public init(project: LumaProject = .makeStarterProject()) {
         self.project = project
+        self.videoPipeline = VideoPlaybackPipeline(compositor: compositor)
         self.selectedLayerID = project.imageDocuments.first?.layers.last?.id
         self.selectedAudioTrackID = project.audioDocuments.first?.tracks.first?.id
         self.selectedVideoClipID = project.videoDocuments.first?.tracks.first?.clips.first?.id
@@ -137,8 +149,10 @@ public final class StudioViewModel {
         history.record(actionNameKey: actionKey, before: before, after: updated)
         project = updated
         imageRenderVersion += 1
+        videoPipeline.invalidateCache()
         refreshVideoPreview()
         refreshHistogram()
+        scheduleAutosave()
     }
 
     public func beginInteractiveEdit(actionKey: String) {
@@ -150,12 +164,22 @@ public final class StudioViewModel {
         mutation(&updated)
         project = updated
         imageRenderVersion += 1
+        videoPipeline.invalidateCache()
         refreshVideoPreview()
     }
 
     public func commitInteractiveEdit() {
         history.commitTransaction(finalSnapshot: project)
         refreshHistogram()
+        scheduleAutosave()
+    }
+
+    private func scheduleAutosave() {
+        let snapshot = project
+        let saver = autosave
+        Task.detached(priority: .background) {
+            try? saver.saveRecoverySnapshot(project: snapshot)
+        }
     }
 
     public func refreshHistogram() {
@@ -635,8 +659,18 @@ public final class StudioViewModel {
     // MARK: - Video Studio Actions
 
     public func refreshVideoPreview() {
+        videoRenderVersion += 1
         guard let doc = activeVideoDocument else { return }
-        videoPreviewImage = compositor.renderCGFrame(document: doc, project: project, packageURL: packageURL, at: videoPlayhead)
+        if isVideoPlaying {
+            videoPipeline.prefetchAhead(document: doc, project: project, packageURL: packageURL, from: videoPlayhead, frameCount: 8)
+        }
+    }
+
+    public func currentVideoCI() -> CIImage {
+        guard let doc = activeVideoDocument else {
+            return CIImage(color: .black).cropped(to: CGRect(x: 0, y: 0, width: 1920, height: 1080))
+        }
+        return videoPipeline.frame(document: doc, project: project, packageURL: packageURL, at: videoPlayhead)
     }
 
     public func toggleVideoPlayback() {
@@ -935,6 +969,150 @@ public final class StudioViewModel {
     public func clearCanvasSnapGuides() {
         snapGuideX = false
         snapGuideY = false
+    }
+
+    public func moveVideoClipAcrossTracks(clipID: UUID, toTrackID: UUID, newStartTime: Double) {
+        let playhead = videoPlayhead
+        let snap = isSnappingEnabled
+        mutateWithoutRecording { proj in
+            let docIdx = proj.videoDocuments.firstIndex(where: { $0.id == proj.activeVideoDocID }) ?? 0
+            _ = TimelineMath.moveClipAcrossTracks(
+                clipID: clipID,
+                toTrackID: toTrackID,
+                newStartTime: newStartTime,
+                in: &proj.videoDocuments[docIdx],
+                snappingEnabled: snap,
+                playhead: playhead
+            )
+        }
+    }
+
+    // MARK: - Direct Canvas Hit-Testing, Handles, Paint & Keyframes
+
+    public func hitTestAndSelectLayer(normalizedPoint: CGPoint) {
+        guard let doc = activeImageDocument else { return }
+        let canvasPt = CGPoint(
+            x: normalizedPoint.x * CGFloat(doc.width),
+            y: normalizedPoint.y * CGFloat(doc.height)
+        )
+        if let hitID = renderEngine.hitTestLayer(at: canvasPt, in: doc) {
+            selectedLayerID = hitID
+        }
+    }
+
+    public func selectedLayerNormalizedBounds() -> CGRect? {
+        guard let doc = activeImageDocument, let layer = selectedLayer else { return nil }
+        let rect = renderEngine.layerBounds(for: layer, in: doc)
+        let w = max(1.0, CGFloat(doc.width))
+        let h = max(1.0, CGFloat(doc.height))
+        return CGRect(
+            x: rect.minX / w,
+            y: 1.0 - rect.maxY / h,
+            width: rect.width / w,
+            height: rect.height / h
+        )
+    }
+
+    public func scaleSelectedLayer(deltaScale: Double) {
+        guard let id = selectedLayerID else { return }
+        mutateWithoutRecording { proj in
+            updateLayerInProject(&proj, layerID: id) { layer in
+                let next = max(0.1, min(4.0, layer.transform.scaleX + deltaScale))
+                layer.transform.scaleX = next
+                layer.transform.scaleY = next
+                layer.transform.scaleZ = next
+            }
+        }
+    }
+
+    public func rotateSelectedLayer(deltaDegrees: Double) {
+        guard let id = selectedLayerID else { return }
+        mutateWithoutRecording { proj in
+            updateLayerInProject(&proj, layerID: id) { layer in
+                layer.transform.rotationZ += deltaDegrees
+            }
+        }
+    }
+
+    public func beginPaintStroke(normalizedPoint: CGPoint) {
+        guard let id = selectedLayerID else { return }
+        beginInteractiveEdit(actionKey: activeImageTool == .eraser ? "tool.eraser" : "tool.brush")
+        let stroke = PaintStroke(
+            points: [BrushStrokePoint(x: normalizedPoint.x, y: normalizedPoint.y, radius: brushSize * 0.5)],
+            color: brushColor,
+            size: brushSize,
+            hardness: brushHardness,
+            opacity: 1.0,
+            isEraser: activeImageTool == .eraser
+        )
+        activePaintStrokeID = stroke.id
+        mutateWithoutRecording { proj in
+            updateLayerInProject(&proj, layerID: id) { layer in
+                layer.paintStrokes.append(stroke)
+            }
+        }
+    }
+
+    public func appendPaintPoint(normalizedPoint: CGPoint) {
+        guard let id = selectedLayerID, let strokeID = activePaintStrokeID else { return }
+        mutateWithoutRecording { proj in
+            updateLayerInProject(&proj, layerID: id) { layer in
+                if let idx = layer.paintStrokes.firstIndex(where: { $0.id == strokeID }) {
+                    layer.paintStrokes[idx].points.append(
+                        BrushStrokePoint(x: normalizedPoint.x, y: normalizedPoint.y, radius: brushSize * 0.5)
+                    )
+                }
+            }
+        }
+    }
+
+    public func endPaintStroke() {
+        activePaintStrokeID = nil
+        commitInteractiveEdit()
+    }
+
+    public func toggleKeyframe(property: KeyframeProperty) {
+        guard let clip = selectedVideoClip else { return }
+        let localTime = max(0, min(clip.duration, videoPlayhead - clip.startTime))
+        mutateProject(actionKey: "keyframe.section") { proj in
+            let docIdx = proj.videoDocuments.firstIndex(where: { $0.id == proj.activeVideoDocID }) ?? 0
+            for tIdx in proj.videoDocuments[docIdx].tracks.indices {
+                if let cIdx = proj.videoDocuments[docIdx].tracks[tIdx].clips.firstIndex(where: { $0.id == clip.id }) {
+                    var list = proj.videoDocuments[docIdx].tracks[tIdx].clips[cIdx].keyframes.keyframeList(for: property)
+                    if KeyframeEvaluator.hasKeyframe(near: localTime, in: list) {
+                        KeyframeEvaluator.remove(near: localTime, in: &list)
+                    } else {
+                        let currentVal: Double
+                        switch property {
+                        case .positionX: currentVal = KeyframeEvaluator.evaluate(list, at: localTime, fallback: clip.transform.x)
+                        case .positionY: currentVal = KeyframeEvaluator.evaluate(list, at: localTime, fallback: clip.transform.y)
+                        case .scale: currentVal = KeyframeEvaluator.evaluate(list, at: localTime, fallback: clip.transform.scaleX)
+                        case .rotationZ: currentVal = KeyframeEvaluator.evaluate(list, at: localTime, fallback: clip.transform.rotationZ)
+                        case .opacity: currentVal = KeyframeEvaluator.evaluate(list, at: localTime, fallback: clip.opacity)
+                        }
+                        KeyframeEvaluator.upsert(value: currentVal, at: localTime, in: &list)
+                    }
+                    proj.videoDocuments[docIdx].tracks[tIdx].clips[cIdx].keyframes.setKeyframeList(list, for: property)
+                    return
+                }
+            }
+        }
+    }
+
+    public func refreshClipThumbnails(for clip: VideoClip) {
+        guard clipThumbnails[clip.id] == nil else { return }
+        if case .videoAsset(let assetID) = clip.sourceKind,
+           let entry = project.asset(id: assetID),
+           let pkg = packageURL {
+            let url = ProjectPackageStore().resolveAssetURL(entry, in: pkg)
+            let clipID = clip.id
+            Task {
+                let thumbs = await VideoMediaStore.shared.generateThumbnails(url: url, count: 6, maxHeight: 40)
+                await MainActor.run {
+                    self.clipThumbnails[clipID] = thumbs
+                }
+            }
+        }
     }
 
     public func moveVideoClip(clipID: UUID, toStartTime newStart: Double) {

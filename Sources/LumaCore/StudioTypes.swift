@@ -403,6 +403,34 @@ public struct BrushStrokePoint: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+public struct PaintStroke: Codable, Equatable, Hashable, Sendable, Identifiable {
+    public var id: UUID
+    public var points: [BrushStrokePoint]
+    public var color: ColorRGBA
+    public var size: Double
+    public var hardness: Double
+    public var opacity: Double
+    public var isEraser: Bool
+
+    public init(
+        id: UUID = UUID(),
+        points: [BrushStrokePoint] = [],
+        color: ColorRGBA = .white,
+        size: Double = 28,
+        hardness: Double = 0.7,
+        opacity: Double = 1.0,
+        isEraser: Bool = false
+    ) {
+        self.id = id
+        self.points = points
+        self.color = color
+        self.size = size
+        self.hardness = hardness
+        self.opacity = opacity
+        self.isEraser = isEraser
+    }
+}
+
 public struct MaskSpec: Codable, Equatable, Hashable, Sendable {
     public var kind: MaskKind
     public var inverted: Bool

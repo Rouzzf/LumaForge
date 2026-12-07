@@ -353,5 +353,18 @@
   "video.addMarker": "Add Marker",
   "video.rippleDelete": "Ripple Delete",
   "shortcuts.title": "Keyboard Shortcuts",
-  "shortcuts.doubleClickReset": "Tip: Double-click any slider label to reset to default."
+  "shortcuts.doubleClickReset": "Tip: Double-click any slider label to reset to default.",
+
+  "tool.brush": "Paint Brush",
+  "tool.eraser": "Eraser",
+  "brush.size": "Size",
+  "brush.hardness": "Hardness",
+  "keyframe.section": "Keyframe Animation",
+  "keyframe.positionX": "Position X",
+  "keyframe.positionY": "Position Y",
+  "keyframe.scale": "Scale",
+  "keyframe.rotationZ": "Rotation Z",
+  "keyframe.opacity": "Opacity",
+  "keyframe.easing": "Easing",
+  "autosave.recovered": "Recovered unsaved session"
 }

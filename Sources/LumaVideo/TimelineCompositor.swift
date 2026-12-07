@@ -51,15 +51,18 @@ public final class TimelineCompositor: @unchecked Sendable {
                     clipImg = renderEngine.applyEffect(fx, to: clipImg, canvasExtent: extent, time: time)
                 }
 
-                clipImg = renderEngine.applyTransform(clip.transform, to: clipImg, canvasExtent: extent)
+                let localTime = time - clip.startTime
+                let animatedTransform = clip.keyframes.evaluatedTransform(base: clip.transform, at: localTime)
+                let animatedOpacity = clip.keyframes.evaluatedOpacity(base: clip.opacity, at: localTime)
 
-                if clip.opacity < 0.999 {
+                clipImg = renderEngine.applyTransform(animatedTransform, to: clipImg, canvasExtent: extent)
+
+                if animatedOpacity < 0.999 {
                     clipImg = clipImg.applyingFilter("CIColorMatrix", parameters: [
-                        "inputAVector": CIVector(x: 0, y: 0, z: 0, w: clip.opacity)
+                        "inputAVector": CIVector(x: 0, y: 0, z: 0, w: animatedOpacity)
                     ])
                 }
 
-                let localTime = time - clip.startTime
                 if let transIn = clip.transitionIn, transIn.duration > 0.01, localTime < transIn.duration {
                     let progress = localTime / transIn.duration
                     composite = EffectCatalog.applyTransition(

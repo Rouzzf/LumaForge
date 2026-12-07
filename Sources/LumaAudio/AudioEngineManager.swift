@@ -111,6 +111,97 @@ public enum AudioOfflineMixer {
         return (masterL, masterR, sampleRate)
     }
 
+    /// Constant-memory windowed mixer: renders only `[startTime, startTime + chunkDuration)` for streaming playback.
+    public static func renderChunk(
+        document: AudioDocument,
+        project: LumaProject?,
+        packageURL: URL?,
+        startTime: Double,
+        chunkDuration: Double
+    ) -> (left: [Float], right: [Float], sampleRate: Double) {
+        let sampleRate = max(22050, document.sampleRate)
+        let totalFrames = max(1, Int(ceil(chunkDuration * sampleRate)))
+        var masterL = [Float](repeating: 0, count: totalFrames)
+        var masterR = [Float](repeating: 0, count: totalFrames)
+
+        let anySolo = document.tracks.contains { $0.isSolo }
+        let store = ProjectPackageStore()
+        let chunkEnd = startTime + chunkDuration
+        let secPerBeat = 60.0 / max(20.0, document.bpm)
+
+        for track in document.tracks {
+            if track.isMuted { continue }
+            if anySolo && !track.isSolo { continue }
+
+            var trackL = [Float](repeating: 0, count: totalFrames)
+            var trackR = [Float](repeating: 0, count: totalFrames)
+
+            if track.kind == .midi {
+                let activeNotes = track.midiNotes.filter { note in
+                    let ns = note.startBeat * secPerBeat
+                    let ne = ns + note.durationBeats * secPerBeat + 0.4
+                    return ne >= startTime && ns <= chunkEnd
+                }.map { note -> MIDINote in
+                    var shifted = note
+                    shifted.startBeat = max(0, note.startBeat - startTime / secPerBeat)
+                    return shifted
+                }
+                if !activeNotes.isEmpty {
+                    let synth = SignalAndMIDISynthesizer.renderMIDITrack(
+                        notes: activeNotes,
+                        preset: track.instrumentPreset,
+                        bpm: document.bpm,
+                        totalDurationSeconds: chunkDuration,
+                        sampleRate: sampleRate
+                    )
+                    let count = min(totalFrames, synth.left.count)
+                    for i in 0..<count {
+                        trackL[i] += synth.left[i]
+                        trackR[i] += synth.right[i]
+                    }
+                }
+            }
+
+            for clip in track.clips {
+                let clipEnd = clip.startTime + clip.duration
+                if clipEnd < startTime || clip.startTime > chunkEnd { continue }
+                guard let asset = project?.asset(id: clip.assetID), let pkgURL = packageURL else { continue }
+                let fileURL = store.resolveAssetURL(asset, in: pkgURL)
+                guard let clipSamples = readStereoSamples(from: fileURL, targetSampleRate: sampleRate) else { continue }
+
+                for f in 0..<totalFrames {
+                    let timelineT = startTime + Double(f) / sampleRate
+                    if timelineT < clip.startTime || timelineT >= clipEnd { continue }
+                    let localT = timelineT - clip.startTime
+                    let srcPos = max(0, Int((clip.trimIn + localT * max(0.1, clip.speed)) * sampleRate))
+                    let actualSrc = clip.isReversed ? (clipSamples.left.count - 1 - srcPos) : srcPos
+                    guard actualSrc >= 0 && actualSrc < clipSamples.left.count else { continue }
+                    let gain = Float(pow(10.0, clip.gainDB / 20.0))
+                    trackL[f] += clipSamples.left[actualSrc] * gain
+                    trackR[f] += clipSamples.right[actualSrc] * gain
+                }
+            }
+
+            AudioDSPProcessor.process(effects: track.effects, left: &trackL, right: &trackR, sampleRate: sampleRate)
+
+            let vol = Float(track.volume)
+            let pan = Float(max(-1.0, min(1.0, track.pan)))
+            let panL = cos((pan + 1.0) * 0.25 * .pi)
+            let panR = sin((pan + 1.0) * 0.25 * .pi)
+
+            for i in 0..<totalFrames {
+                masterL[i] += trackL[i] * vol * panL
+                masterR[i] += trackR[i] * vol * panR
+            }
+        }
+
+        for i in 0..<totalFrames {
+            masterL[i] = tanh(masterL[i])
+            masterR[i] = tanh(masterR[i])
+        }
+        return (masterL, masterR, sampleRate)
+    }
+
     public static func readStereoSamples(from url: URL, targetSampleRate: Double) -> (left: [Float], right: [Float])? {
         guard let file = try? AVAudioFile(forReading: url) else { return nil }
         let frameCount = AVAudioFrameCount(file.length)
@@ -155,11 +246,19 @@ public final class AudioEngineManager {
 
     private var engine = AVAudioEngine()
     private var playerNode = AVAudioPlayerNode()
+    private var masterEQ = AVAudioUnitEQ(numberOfBands: 3)
+    private var masterReverb = AVAudioUnitReverb()
     private var recordingFile: AVAudioFile?
     private var recordingAssetURL: URL?
     private var playbackCompletion: (() -> Void)?
+    private var streamingCursorSeconds: Double = 0
+    private var streamingDurationSeconds: Double = 0
 
     public init() {}
+
+    public func instantiateAUv3(componentDescription: AudioComponentDescription) async throws -> AVAudioUnit {
+        try await AVAudioUnit.instantiate(with: componentDescription, options: [])
+    }
 
     public nonisolated func renderOfflineMix(
         document: AudioDocument,
@@ -169,31 +268,45 @@ public final class AudioEngineManager {
         AudioOfflineMixer.renderOfflineMix(document: document, project: project, packageURL: packageURL)
     }
 
+    public nonisolated func renderChunk(
+        document: AudioDocument,
+        project: LumaProject?,
+        packageURL: URL?,
+        startTime: Double,
+        chunkDuration: Double
+    ) -> (left: [Float], right: [Float], sampleRate: Double) {
+        AudioOfflineMixer.renderChunk(
+            document: document,
+            project: project,
+            packageURL: packageURL,
+            startTime: startTime,
+            chunkDuration: chunkDuration
+        )
+    }
+
     public nonisolated func readStereoSamples(from url: URL, targetSampleRate: Double) -> (left: [Float], right: [Float])? {
         AudioOfflineMixer.readStereoSamples(from: url, targetSampleRate: targetSampleRate)
     }
 
     public func play(document: AudioDocument, project: LumaProject?, packageURL: URL?, fromSeconds startTime: Double = 0, onFinished: (@MainActor () -> Void)? = nil) {
         stopPlayback()
-        let mix = renderOfflineMix(document: document, project: project, packageURL: packageURL)
-        let startIdx = max(0, min(mix.left.count - 1, Int(startTime * mix.sampleRate)))
-        let remaining = mix.left.count - startIdx
-        guard remaining > 64,
-              let format = AVAudioFormat(standardFormatWithSampleRate: mix.sampleRate, channels: 2),
-              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(remaining)),
-              let channels = buffer.floatChannelData else {
-            return
-        }
-        buffer.frameLength = AVAudioFrameCount(remaining)
-        for i in 0..<remaining {
-            channels[0][i] = mix.left[startIdx + i]
-            channels[1][i] = mix.right[startIdx + i]
-        }
+        let sampleRate = max(22050, document.sampleRate)
+        streamingDurationSeconds = max(1.0, document.durationSeconds)
+        streamingCursorSeconds = max(0, min(streamingDurationSeconds, startTime))
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 2) else { return }
 
         engine = AVAudioEngine()
         playerNode = AVAudioPlayerNode()
+        masterEQ = AVAudioUnitEQ(numberOfBands: 3)
+        masterReverb = AVAudioUnitReverb()
+        masterReverb.wetDryMix = 0
+
         engine.attach(playerNode)
-        engine.connect(playerNode, to: engine.mainMixerNode, format: format)
+        engine.attach(masterEQ)
+        engine.attach(masterReverb)
+        engine.connect(playerNode, to: masterEQ, format: format)
+        engine.connect(masterEQ, to: masterReverb, format: format)
+        engine.connect(masterReverb, to: engine.mainMixerNode, format: format)
 
         engine.mainMixerNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] tapBuffer, _ in
             guard let ch = tapBuffer.floatChannelData else { return }
@@ -215,18 +328,54 @@ public final class AudioEngineManager {
             try engine.start()
             isPlaying = true
             playbackCompletion = onFinished
-            playerNode.scheduleBuffer(buffer) { [weak self] in
-                Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    if self.isPlaying {
-                        self.stopPlayback()
-                        self.playbackCompletion?()
-                    }
-                }
-            }
+            scheduleNextStreamChunk(document: document, project: project, packageURL: packageURL, format: format)
+            scheduleNextStreamChunk(document: document, project: project, packageURL: packageURL, format: format)
             playerNode.play()
         } catch {
             isPlaying = false
+        }
+    }
+
+    private func scheduleNextStreamChunk(
+        document: AudioDocument,
+        project: LumaProject?,
+        packageURL: URL?,
+        format: AVAudioFormat
+    ) {
+        guard isPlaying, streamingCursorSeconds < streamingDurationSeconds else { return }
+        let chunkSize = min(2.0, streamingDurationSeconds - streamingCursorSeconds)
+        guard chunkSize > 0.02 else { return }
+
+        let chunkStart = streamingCursorSeconds
+        streamingCursorSeconds += chunkSize
+        let chunk = renderChunk(
+            document: document,
+            project: project,
+            packageURL: packageURL,
+            startTime: chunkStart,
+            chunkDuration: chunkSize
+        )
+        let frameCount = chunk.left.count
+        guard frameCount > 0,
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frameCount)),
+              let channels = buffer.floatChannelData else { return }
+        buffer.frameLength = AVAudioFrameCount(frameCount)
+        for i in 0..<frameCount {
+            channels[0][i] = chunk.left[i]
+            channels[1][i] = chunk.right[i]
+        }
+
+        let isFinalChunk = streamingCursorSeconds >= streamingDurationSeconds - 0.01
+        playerNode.scheduleBuffer(buffer) { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.isPlaying else { return }
+                if isFinalChunk && self.streamingCursorSeconds >= self.streamingDurationSeconds - 0.01 {
+                    self.stopPlayback()
+                    self.playbackCompletion?()
+                } else {
+                    self.scheduleNextStreamChunk(document: document, project: project, packageURL: packageURL, format: format)
+                }
+            }
         }
     }
 

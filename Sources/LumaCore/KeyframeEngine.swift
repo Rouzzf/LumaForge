@@ -1,0 +1,141 @@
+import Foundation
+
+public enum KeyframeProperty: String, CaseIterable, Codable, Sendable, Identifiable {
+    case positionX
+    case positionY
+    case scale
+    case rotationZ
+    case opacity
+
+    public var id: String { rawValue }
+    public var localizationKey: String { "keyframe.\(rawValue)" }
+}
+
+public struct ClipKeyframes: Codable, Equatable, Hashable, Sendable {
+    public var positionX: [Keyframe<Double>]
+    public var positionY: [Keyframe<Double>]
+    public var scale: [Keyframe<Double>]
+    public var rotationZ: [Keyframe<Double>]
+    public var opacity: [Keyframe<Double>]
+
+    public init(
+        positionX: [Keyframe<Double>] = [],
+        positionY: [Keyframe<Double>] = [],
+        scale: [Keyframe<Double>] = [],
+        rotationZ: [Keyframe<Double>] = [],
+        opacity: [Keyframe<Double>] = []
+    ) {
+        self.positionX = positionX
+        self.positionY = positionY
+        self.scale = scale
+        self.rotationZ = rotationZ
+        self.opacity = opacity
+    }
+
+    public static let empty = ClipKeyframes()
+
+    public var isEmpty: Bool {
+        positionX.isEmpty && positionY.isEmpty && scale.isEmpty && rotationZ.isEmpty && opacity.isEmpty
+    }
+
+    public var allKeyframeTimes: [Double] {
+        let all = positionX.map(\.time) + positionY.map(\.time) + scale.map(\.time) + rotationZ.map(\.time) + opacity.map(\.time)
+        var unique: [Double] = []
+        for t in all.sorted() {
+            if let last = unique.last, abs(last - t) < 0.02 { continue }
+            unique.append(t)
+        }
+        return unique
+    }
+
+    public func keyframeList(for property: KeyframeProperty) -> [Keyframe<Double>] {
+        switch property {
+        case .positionX: return positionX
+        case .positionY: return positionY
+        case .scale: return scale
+        case .rotationZ: return rotationZ
+        case .opacity: return opacity
+        }
+    }
+
+    public mutating func setKeyframeList(_ list: [Keyframe<Double>], for property: KeyframeProperty) {
+        switch property {
+        case .positionX: positionX = list
+        case .positionY: positionY = list
+        case .scale: scale = list
+        case .rotationZ: rotationZ = list
+        case .opacity: opacity = list
+        }
+    }
+
+    public func evaluatedTransform(base: Transform3D, at localTime: Double) -> Transform3D {
+        var result = base
+        if !positionX.isEmpty {
+            result.x = KeyframeEvaluator.evaluate(positionX, at: localTime, fallback: base.x)
+        }
+        if !positionY.isEmpty {
+            result.y = KeyframeEvaluator.evaluate(positionY, at: localTime, fallback: base.y)
+        }
+        if !scale.isEmpty {
+            let s = KeyframeEvaluator.evaluate(scale, at: localTime, fallback: base.scaleX)
+            result.scaleX = s
+            result.scaleY = s
+            result.scaleZ = s
+        }
+        if !rotationZ.isEmpty {
+            result.rotationZ = KeyframeEvaluator.evaluate(rotationZ, at: localTime, fallback: base.rotationZ)
+        }
+        return result
+    }
+
+    public func evaluatedOpacity(base: Double, at localTime: Double) -> Double {
+        guard !opacity.isEmpty else { return base }
+        return max(0, min(1, KeyframeEvaluator.evaluate(opacity, at: localTime, fallback: base)))
+    }
+}
+
+public enum KeyframeEvaluator {
+    public static func evaluate(_ keyframes: [Keyframe<Double>], at localTime: Double, fallback: Double) -> Double {
+        guard !keyframes.isEmpty else { return fallback }
+        let sorted = keyframes.sorted { $0.time < $1.time }
+        if localTime <= sorted[0].time { return sorted[0].value }
+        if localTime >= sorted[sorted.count - 1].time { return sorted[sorted.count - 1].value }
+
+        for i in 0..<(sorted.count - 1) {
+            let a = sorted[i]
+            let b = sorted[i + 1]
+            if localTime >= a.time && localTime <= b.time {
+                let span = max(0.0001, b.time - a.time)
+                let rawProgress = (localTime - a.time) / span
+                let eased = a.easing.evaluate(progress: rawProgress)
+                return a.value + (b.value - a.value) * eased
+            }
+        }
+        return fallback
+    }
+
+    public static func upsert(
+        value: Double,
+        at time: Double,
+        easing: EasingCurve = EasingCurve(),
+        in keyframes: inout [Keyframe<Double>],
+        tolerance: Double = 0.04
+    ) {
+        let clampedTime = max(0, time)
+        if let idx = keyframes.firstIndex(where: { abs($0.time - clampedTime) <= tolerance }) {
+            keyframes[idx].value = value
+            keyframes[idx].easing = easing
+        } else {
+            keyframes.append(Keyframe(time: clampedTime, value: value, easing: easing))
+            keyframes.sort { $0.time < $1.time }
+        }
+    }
+
+    public static func remove(near time: Double, in keyframes: inout [Keyframe<Double>], tolerance: Double = 0.04) {
+        keyframes.removeAll { abs($0.time - time) <= tolerance }
+    }
+
+    public static func hasKeyframe(near time: Double, in keyframes: [Keyframe<Double>], tolerance: Double = 0.04) -> Bool {
+        keyframes.contains { abs($0.time - time) <= tolerance }
+    }
+}

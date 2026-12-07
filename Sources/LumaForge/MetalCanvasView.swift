@@ -13,8 +13,15 @@ struct MetalCanvasView: NSViewRepresentable {
     var zoom: Double
     var pan: CGSize
     var renderVersion: Int
+    var docSize: CGSize = CGSize(width: 1920, height: 1080)
+    var isPaintMode: Bool = false
     var onZoomDelta: ((Double) -> Void)? = nil
     var onPanDelta: ((CGSize) -> Void)? = nil
+    var onTapNormalized: ((CGPoint) -> Void)? = nil
+    var onDoubleTapNormalized: ((CGPoint) -> Void)? = nil
+    var onPaintBegin: ((CGPoint) -> Void)? = nil
+    var onPaintMove: ((CGPoint) -> Void)? = nil
+    var onPaintEnd: (() -> Void)? = nil
     var onDragBegin: (() -> Void)? = nil
     var onDragDelta: (CGSize) -> Void
     var onDragEnd: (() -> Void)? = nil
@@ -42,8 +49,17 @@ struct MetalCanvasView: NSViewRepresentable {
     }
 
     private func wireCallbacks(_ nsView: InteractiveMTKView, coordinator: Coordinator) {
+        nsView.docSize = docSize
+        nsView.zoom = zoom
+        nsView.pan = pan
+        nsView.isPaintMode = isPaintMode
         nsView.onZoomDelta = onZoomDelta
         nsView.onPanDelta = onPanDelta
+        nsView.onTapNormalized = onTapNormalized
+        nsView.onDoubleTapNormalized = onDoubleTapNormalized
+        nsView.onPaintBegin = onPaintBegin
+        nsView.onPaintMove = onPaintMove
+        nsView.onPaintEnd = onPaintEnd
         nsView.onDragBegin = onDragBegin
         nsView.onDragDelta = onDragDelta
         nsView.onDragEnd = onDragEnd
@@ -58,8 +74,18 @@ struct MetalCanvasView: NSViewRepresentable {
     }
 
     final class InteractiveMTKView: MTKView {
+        var docSize: CGSize = CGSize(width: 1920, height: 1080)
+        var zoom: Double = 1.0
+        var pan: CGSize = .zero
+        var isPaintMode: Bool = false
+
         var onZoomDelta: ((Double) -> Void)?
         var onPanDelta: ((CGSize) -> Void)?
+        var onTapNormalized: ((CGPoint) -> Void)?
+        var onDoubleTapNormalized: ((CGPoint) -> Void)?
+        var onPaintBegin: ((CGPoint) -> Void)?
+        var onPaintMove: ((CGPoint) -> Void)?
+        var onPaintEnd: (() -> Void)?
         var onDragBegin: (() -> Void)?
         var onDragDelta: ((CGSize) -> Void)?
         var onDragEnd: (() -> Void)?
@@ -69,30 +95,62 @@ struct MetalCanvasView: NSViewRepresentable {
 
         override var acceptsFirstResponder: Bool { true }
 
+        private func normalizedPoint(for viewPoint: NSPoint) -> CGPoint {
+            let w = max(1, bounds.width)
+            let h = max(1, bounds.height)
+            let srcW = max(1, docSize.width)
+            let srcH = max(1, docSize.height)
+            let baseScale = min(w / srcW, h / srcH) * 0.90 * zoom
+            let drawW = srcW * baseScale
+            let drawH = srcH * baseScale
+            let dx = (w - drawW) * 0.5 + pan.width
+            let dy = (h - drawH) * 0.5 - pan.height
+            let nx = (viewPoint.x - dx) / max(1, drawW)
+            let ny = (viewPoint.y - dy) / max(1, drawH)
+            return CGPoint(x: max(0, min(1, nx)), y: max(0, min(1, ny)))
+        }
+
         override func mouseDown(with event: NSEvent) {
-            lastPoint = convert(event.locationInWindow, from: nil)
+            let cur = convert(event.locationInWindow, from: nil)
+            lastPoint = cur
             isPanning = event.modifierFlags.contains(.option) || event.buttonNumber == 2
-            if !isPanning {
+            guard !isPanning else { return }
+
+            let norm = normalizedPoint(for: cur)
+            if isPaintMode {
+                onPaintBegin?(norm)
+            } else {
+                onTapNormalized?(norm)
+                if event.clickCount >= 2 {
+                    onDoubleTapNormalized?(norm)
+                }
                 onDragBegin?()
             }
         }
 
         override func mouseDragged(with event: NSEvent) {
             let cur = convert(event.locationInWindow, from: nil)
-            if let prev = lastPoint {
-                let delta = CGSize(width: cur.x - prev.x, height: cur.y - prev.y)
-                if isPanning {
+            if isPanning {
+                if let prev = lastPoint {
+                    let delta = CGSize(width: cur.x - prev.x, height: cur.y - prev.y)
                     onPanDelta?(delta)
-                } else {
-                    onDragDelta?(delta)
                 }
+            } else if isPaintMode {
+                onPaintMove?(normalizedPoint(for: cur))
+            } else if let prev = lastPoint {
+                let delta = CGSize(width: cur.x - prev.x, height: cur.y - prev.y)
+                onDragDelta?(delta)
             }
             lastPoint = cur
         }
 
         override func mouseUp(with event: NSEvent) {
             if !isPanning {
-                onDragEnd?()
+                if isPaintMode {
+                    onPaintEnd?()
+                } else {
+                    onDragEnd?()
+                }
             }
             lastPoint = nil
             isPanning = false

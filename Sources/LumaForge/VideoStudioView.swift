@@ -11,14 +11,18 @@ struct VideoStudioView: View {
             VSplitView {
                 // Top: GPU Video Preview Monitor + Transport
                 VStack(spacing: 0) {
-                    ZStack {
-                        Color.black
-                        if let cg = vm.videoPreviewImage {
-                            Image(nsImage: NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height)))
-                                .resizable()
-                                .aspectRatio(contentMode: .fit)
-                        }
-                    }
+                    MetalCanvasView(
+                        ciImage: vm.currentVideoCI(),
+                        showCheckerboard: false,
+                        zoom: 1.0,
+                        pan: .zero,
+                        renderVersion: vm.videoRenderVersion,
+                        docSize: CGSize(
+                            width: CGFloat(vm.activeVideoDocument?.width ?? 1920),
+                            height: CGFloat(vm.activeVideoDocument?.height ?? 1080)
+                        ),
+                        onDragDelta: { _ in }
+                    )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                     Divider()
@@ -223,7 +227,7 @@ struct VideoStudioView: View {
                         }
 
                         // Track Lanes with Interactive Draggable & Trimmable Clips
-                        ForEach(doc.tracks) { track in
+                        ForEach(Array(doc.tracks.enumerated()), id: \.element.id) { trackIndex, track in
                             HStack(spacing: 0) {
                                 // Track Header Controls (Hide / Mute / Lock)
                                 HStack(spacing: 5) {
@@ -275,9 +279,15 @@ struct VideoStudioView: View {
                                             isLocked: track.isLocked,
                                             zoom: vm.timelineZoom,
                                             tint: colorForClip(clip.sourceKind),
+                                            thumbnails: vm.clipThumbnails[clip.id] ?? [],
+                                            onAppearLoadThumbnails: { vm.refreshClipThumbnails(for: clip) },
                                             onSelect: { vm.selectedVideoClipID = clip.id },
                                             onDragStart: { vm.beginInteractiveEdit(actionKey: "menu.edit") },
                                             onMoveStartTime: { newStart in vm.moveVideoClip(clipID: clip.id, toStartTime: newStart) },
+                                            onMoveAcrossTracks: { deltaTracks, newStart in
+                                                let targetIdx = max(0, min(doc.tracks.count - 1, trackIndex + deltaTracks))
+                                                vm.moveVideoClipAcrossTracks(clipID: clip.id, toTrackID: doc.tracks[targetIdx].id, newStartTime: newStart)
+                                            },
                                             onTrim: { leadDelta, trailDelta in vm.trimVideoClip(clipID: clip.id, leadingDelta: leadDelta, trailingDelta: trailDelta) },
                                             onDragEnd: { vm.commitInteractiveEdit() },
                                             onSplit: {
@@ -306,6 +316,7 @@ struct VideoStudioView: View {
                                         .offset(x: CGFloat(vm.videoPlayhead) * CGFloat(vm.timelineZoom))
                                 }
                             }
+                            .zIndex(track.clips.contains(where: { $0.id == vm.selectedVideoClipID }) ? 2 : 0)
                         }
                     }
                     .padding(10)
@@ -358,6 +369,32 @@ struct VideoStudioView: View {
             opacity: binding.opacity,
             blendMode: binding.blendMode
         )
+
+        InspectorCard(title: vm.l10n.t("keyframe.section")) {
+            let localTime = max(0, min(clip.duration, vm.videoPlayhead - clip.startTime))
+            let currentClip = binding.wrappedValue
+            ForEach(KeyframeProperty.allCases, id: \.self) { prop in
+                let kfs = currentClip.keyframes.keyframeList(for: prop)
+                let hasKf = KeyframeEvaluator.hasKeyframe(near: localTime, in: kfs)
+                HStack(spacing: 6) {
+                    Text(vm.l10n.t(prop.localizationKey))
+                        .font(.system(size: 11))
+                    Spacer()
+                    Text("\(kfs.count)")
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                    Button {
+                        vm.toggleKeyframe(property: prop)
+                    } label: {
+                        Image(systemName: hasKf ? "diamond.fill" : "diamond")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(hasKf ? Color.orange : Color.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help(vm.l10n.t("keyframe.section"))
+                }
+            }
+        }
 
         ColorGradingSection(l10n: vm.l10n, adjustments: binding.colorAdjustments)
 
@@ -423,9 +460,12 @@ private struct InteractiveTimelineClipView: View {
     let isLocked: Bool
     let zoom: Double
     let tint: Color
+    let thumbnails: [CGImage]
+    let onAppearLoadThumbnails: () -> Void
     let onSelect: () -> Void
     let onDragStart: () -> Void
     let onMoveStartTime: (Double) -> Void
+    let onMoveAcrossTracks: (Int, Double) -> Void
     let onTrim: (Double, Double) -> Void
     let onDragEnd: () -> Void
     let onSplit: () -> Void
@@ -434,15 +474,33 @@ private struct InteractiveTimelineClipView: View {
     let onDelete: () -> Void
 
     @State private var dragBaseStart: Double?
+    @State private var dragOffsetY: CGFloat = 0
     @State private var lastTrimTranslation: CGFloat = 0
 
     var body: some View {
         let clipX = CGFloat(clip.startTime) * CGFloat(zoom)
         let clipW = max(32, CGFloat(clip.duration) * CGFloat(zoom))
+        let kfTimes = clip.keyframes.allKeyframeTimes
 
-        ZStack {
+        ZStack(alignment: .bottomLeading) {
             RoundedRectangle(cornerRadius: 6)
                 .fill(tint.opacity(isSelected ? 0.92 : 0.72))
+
+            if !thumbnails.isEmpty {
+                HStack(spacing: 1) {
+                    ForEach(Array(thumbnails.enumerated()), id: \.offset) { _, cg in
+                        Image(decorative: cg, scale: 1.0)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .frame(maxWidth: .infinity, maxHeight: 40)
+                            .clipped()
+                    }
+                }
+                .opacity(0.62)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .allowsHitTesting(false)
+            }
+
             HStack(spacing: 0) {
                 // Left Trim Handle
                 if isSelected && !isLocked {
@@ -473,6 +531,7 @@ private struct InteractiveTimelineClipView: View {
                 Text(clip.name)
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.white)
+                    .shadow(color: .black.opacity(0.75), radius: 2, x: 0, y: 1)
                     .lineLimit(1)
                     .padding(.horizontal, 6)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -503,13 +562,27 @@ private struct InteractiveTimelineClipView: View {
                         )
                 }
             }
+            .frame(height: 40)
+
+            // Keyframe diamonds along bottom edge
+            ForEach(Array(kfTimes.enumerated()), id: \.offset) { _, kfT in
+                let ratio = max(0, min(1, kfT / max(0.05, clip.duration)))
+                Rectangle()
+                    .fill(Color.purple)
+                    .overlay(Rectangle().stroke(Color.white.opacity(0.85), lineWidth: 0.7))
+                    .frame(width: 6, height: 6)
+                    .rotationEffect(.degrees(45))
+                    .offset(x: CGFloat(ratio) * max(1, clipW - 8) + 2, y: -3)
+                    .allowsHitTesting(false)
+            }
         }
         .frame(width: clipW, height: 40)
         .overlay(
             RoundedRectangle(cornerRadius: 6)
                 .stroke(isSelected ? Color.white : Color.clear, lineWidth: 2)
         )
-        .offset(x: clipX)
+        .offset(x: clipX, y: dragOffsetY)
+        .onAppear { onAppearLoadThumbnails() }
         .onTapGesture { onSelect() }
         .gesture(
             DragGesture()
@@ -522,9 +595,17 @@ private struct InteractiveTimelineClipView: View {
                     }
                     let deltaSec = Double(val.translation.width) / zoom
                     onMoveStartTime((dragBaseStart ?? clip.startTime) + deltaSec)
+                    dragOffsetY = val.translation.height
                 }
-                .onEnded { _ in
+                .onEnded { val in
+                    let base = dragBaseStart ?? clip.startTime
+                    let finalStart = max(0, base + Double(val.translation.width) / zoom)
+                    let deltaTracks = Int((val.translation.height / 54.0).rounded())
+                    dragOffsetY = 0
                     dragBaseStart = nil
+                    if deltaTracks != 0 && !isLocked {
+                        onMoveAcrossTracks(deltaTracks, finalStart)
+                    }
                     onDragEnd()
                 }
         )

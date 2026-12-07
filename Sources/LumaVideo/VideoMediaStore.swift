@@ -119,6 +119,28 @@ public final class VideoMediaStore: @unchecked Sendable {
         return ci
     }
 
+    /// Generates an evenly spaced array of thumbnail images for timeline filmstrips.
+    public func generateThumbnails(url: URL, count: Int = 8, maxHeight: CGFloat = 44) async -> [CGImage] {
+        let info = await probe(url: url)
+        let asset = AVURLAsset(url: url)
+        let gen = AVAssetImageGenerator(asset: asset)
+        gen.appliesPreferredTrackTransform = true
+        gen.maximumSize = CGSize(width: maxHeight * 2.2, height: maxHeight)
+        gen.requestedTimeToleranceBefore = CMTime(seconds: 0.25, preferredTimescale: 600)
+        gen.requestedTimeToleranceAfter = CMTime(seconds: 0.25, preferredTimescale: 600)
+
+        let total = max(1, count)
+        var images: [CGImage] = []
+        for i in 0..<total {
+            let t = info.durationSeconds * (Double(i) + 0.5) / Double(total)
+            var actual = CMTime.zero
+            if let cg = try? gen.copyCGImage(at: CMTime(seconds: t, preferredTimescale: 600), actualTime: &actual) {
+                images.append(cg)
+            }
+        }
+        return images
+    }
+
     private func imageGenerator(for url: URL) -> AVAssetImageGenerator {
         lock.lock()
         defer { lock.unlock() }

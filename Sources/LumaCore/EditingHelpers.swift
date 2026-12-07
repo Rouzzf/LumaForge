@@ -122,4 +122,37 @@ public enum TimelineMath {
         }
         return true
     }
+
+    /// Moves a clip to a potentially different track while optionally snapping its startTime.
+    @discardableResult
+    public static func moveClipAcrossTracks(
+        clipID: UUID,
+        toTrackID targetTrackID: UUID,
+        newStartTime: Double,
+        in document: inout VideoDocument,
+        snappingEnabled: Bool,
+        playhead: Double
+    ) -> Bool {
+        guard let sourceTrackIdx = document.tracks.firstIndex(where: { $0.clips.contains(where: { $0.id == clipID }) }),
+              let clipIdx = document.tracks[sourceTrackIdx].clips.firstIndex(where: { $0.id == clipID }),
+              !document.tracks[sourceTrackIdx].isLocked else {
+            return false
+        }
+        guard let targetTrackIdx = document.tracks.firstIndex(where: { $0.id == targetTrackID }),
+              !document.tracks[targetTrackIdx].isLocked else {
+            return false
+        }
+
+        let candidates = snapTargets(in: document, excludingClipID: clipID, playhead: playhead)
+        var clip = document.tracks[sourceTrackIdx].clips[clipIdx]
+        moveClip(&clip, toStartTime: newStartTime, snapCandidates: candidates, snappingEnabled: snappingEnabled)
+
+        if sourceTrackIdx == targetTrackIdx {
+            document.tracks[sourceTrackIdx].clips[clipIdx] = clip
+        } else {
+            document.tracks[sourceTrackIdx].clips.remove(at: clipIdx)
+            document.tracks[targetTrackIdx].clips.append(clip)
+        }
+        return true
+    }
 }

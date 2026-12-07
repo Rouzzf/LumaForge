@@ -4,6 +4,8 @@ import UniformTypeIdentifiers
 
 struct ImageStudioView: View {
     @Bindable var vm: StudioViewModel
+    @State private var lastHandleTranslation: CGSize = .zero
+    @State private var isHandleEditing: Bool = false
 
     var body: some View {
         HSplitView {
@@ -37,6 +39,8 @@ struct ImageStudioView: View {
                 }
 
                 GeometryReader { geo in
+                    let docW = max(1.0, CGFloat(vm.activeImageDocument?.width ?? 1920))
+                    let docH = max(1.0, CGFloat(vm.activeImageDocument?.height ?? 1080))
                     ZStack {
                         MetalCanvasView(
                             ciImage: vm.currentImageCI(),
@@ -46,11 +50,32 @@ struct ImageStudioView: View {
                             zoom: vm.canvasZoom,
                             pan: vm.canvasPan,
                             renderVersion: vm.imageRenderVersion,
+                            docSize: CGSize(width: docW, height: docH),
+                            isPaintMode: vm.activeImageTool == .brush || vm.activeImageTool == .eraser,
                             onZoomDelta: { delta in
                                 vm.canvasZoom = max(0.2, min(4.0, vm.canvasZoom + delta))
                             },
                             onPanDelta: { delta in
                                 vm.canvasPan = CGSize(width: vm.canvasPan.width + delta.width, height: vm.canvasPan.height + delta.height)
+                            },
+                            onTapNormalized: { pt in
+                                vm.editingTextInline = false
+                                vm.hitTestAndSelectLayer(normalizedPoint: pt)
+                            },
+                            onDoubleTapNormalized: { pt in
+                                vm.hitTestAndSelectLayer(normalizedPoint: pt)
+                                if vm.selectedLayer?.kind == .text {
+                                    vm.editingTextInline = true
+                                }
+                            },
+                            onPaintBegin: { pt in
+                                vm.beginPaintStroke(normalizedPoint: pt)
+                            },
+                            onPaintMove: { pt in
+                                vm.appendPaintPoint(normalizedPoint: pt)
+                            },
+                            onPaintEnd: {
+                                vm.endPaintStroke()
                             },
                             onDragBegin: {
                                 vm.beginInteractiveEdit(actionKey: "transform.section")
@@ -71,6 +96,84 @@ struct ImageStudioView: View {
                         if vm.showCanvasGrid {
                             CanvasGridOverlay()
                                 .allowsHitTesting(false)
+                        }
+
+                        // Interactive Selection Bounding Box & Transform Handles
+                        if vm.activeImageTool == .select,
+                           !vm.showBeforeAfter,
+                           let normBounds = vm.selectedLayerNormalizedBounds() {
+                            let ptScale = min(geo.size.width / docW, geo.size.height / docH) * 0.90 * vm.canvasZoom
+                            let ptDrawW = docW * ptScale
+                            let ptDrawH = docH * ptScale
+                            let ptDx = (geo.size.width - ptDrawW) * 0.5 + vm.canvasPan.width
+                            let ptTopY = (geo.size.height - ptDrawH) * 0.5 + vm.canvasPan.height
+                            let boxRect = CGRect(
+                                x: ptDx + normBounds.minX * ptDrawW,
+                                y: ptTopY + normBounds.minY * ptDrawH,
+                                width: max(16, normBounds.width * ptDrawW),
+                                height: max(16, normBounds.height * ptDrawH)
+                            )
+                            SelectionBoundingBoxOverlay(
+                                boxRect: boxRect,
+                                onBegin: {
+                                    if !isHandleEditing {
+                                        isHandleEditing = true
+                                        vm.beginInteractiveEdit(actionKey: "transform.section")
+                                    }
+                                },
+                                onScaleDelta: { deltaScale in
+                                    vm.scaleSelectedLayer(deltaScale: deltaScale)
+                                },
+                                onRotateDelta: { deltaDeg in
+                                    vm.rotateSelectedLayer(deltaDegrees: deltaDeg)
+                                },
+                                onEnd: {
+                                    isHandleEditing = false
+                                    lastHandleTranslation = .zero
+                                    vm.commitInteractiveEdit()
+                                },
+                                lastTranslation: $lastHandleTranslation
+                            )
+                        }
+
+                        // Inline Double-Click Text Editor Overlay
+                        if vm.editingTextInline, let sel = vm.selectedLayer, sel.kind == .text {
+                            VStack(spacing: 8) {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "textformat")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(Color.accentColor)
+                                    Text(sel.name)
+                                        .font(.system(size: 11, weight: .semibold))
+                                    Spacer()
+                                    Button(vm.l10n.t("common.done")) {
+                                        vm.editingTextInline = false
+                                    }
+                                    .controlSize(.small)
+                                }
+                                TextField(
+                                    "",
+                                    text: Binding(
+                                        get: { vm.selectedLayer?.textSpec?.text ?? sel.textSpec?.text ?? "" },
+                                        set: { newVal in
+                                            vm.updateSelectedLayer { l in
+                                                var spec = l.textSpec ?? TextStyleSpec()
+                                                spec.text = newVal
+                                                l.textSpec = spec
+                                            }
+                                        }
+                                    )
+                                )
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 13))
+                                .onSubmit { vm.editingTextInline = false }
+                            }
+                            .padding(10)
+                            .frame(width: 280)
+                            .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: 10))
+                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.accentColor.opacity(0.6), lineWidth: 1))
+                            .shadow(radius: 10)
+                            .position(x: geo.size.width * 0.5, y: max(54, geo.size.height * 0.16))
                         }
 
                         // Figma/Photoshop Magenta Center Snap Guides
@@ -152,8 +255,10 @@ struct ImageStudioView: View {
 
     private var toolStrip: some View {
         VStack(alignment: .leading, spacing: 8) {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 5), spacing: 5) {
                 StudioIconButton(systemImage: "cursorarrow", size: 28, isActive: vm.activeImageTool == .select, helpText: "V") { vm.activeImageTool = .select }
+                StudioIconButton(systemImage: "paintbrush.pointed", size: 28, isActive: vm.activeImageTool == .brush, helpText: "\(vm.l10n.t("tool.brush")) (B)") { vm.activeImageTool = .brush }
+                StudioIconButton(systemImage: "eraser", size: 28, isActive: vm.activeImageTool == .eraser, helpText: "\(vm.l10n.t("tool.eraser")) (E)") { vm.activeImageTool = .eraser }
                 StudioIconButton(systemImage: "textformat", size: 28, isActive: vm.activeImageTool == .text, helpText: vm.l10n.t("action.addTextLayer")) { vm.addTextLayer() }
                 StudioIconButton(systemImage: "square.on.circle", size: 28, isActive: vm.activeImageTool == .shape, helpText: vm.l10n.t("action.addShapeLayer")) { vm.addShapeLayer() }
                 StudioIconButton(systemImage: "cube.transparent", size: 28, isActive: vm.activeImageTool == .model3D, helpText: vm.l10n.t("action.add3DLayer")) { vm.add3DLayer() }
@@ -280,6 +385,29 @@ struct ImageStudioView: View {
                     .font(.system(size: 10.5, design: .monospaced))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+            }
+            if vm.activeImageTool == .brush || vm.activeImageTool == .eraser {
+                Divider().frame(height: 16)
+                Text(vm.l10n.t("brush.size"))
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                Slider(value: $vm.brushSize, in: 4...160)
+                    .frame(width: 64)
+                    .controlSize(.small)
+                Text(vm.l10n.t("brush.hardness"))
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                Slider(value: $vm.brushHardness, in: 0.1...1.0)
+                    .frame(width: 52)
+                    .controlSize(.small)
+                if vm.activeImageTool == .brush {
+                    ColorPicker("", selection: Binding(
+                        get: { swiftUIColor(from: vm.brushColor) },
+                        set: { vm.brushColor = rgbaColor(from: $0) }
+                    ))
+                    .labelsHidden()
+                    .controlSize(.small)
+                }
             }
             Spacer()
             StudioIconButton(
@@ -479,6 +607,74 @@ struct ImageStudioView: View {
         case .group: return "folder"
         case .nestedComp: return "square.stack.3d.up"
         }
+    }
+}
+
+private struct SelectionBoundingBoxOverlay: View {
+    let boxRect: CGRect
+    let onBegin: () -> Void
+    let onScaleDelta: (Double) -> Void
+    let onRotateDelta: (Double) -> Void
+    let onEnd: () -> Void
+    @Binding var lastTranslation: CGSize
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Rectangle()
+                .stroke(Color.accentColor.opacity(0.92), style: StrokeStyle(lineWidth: 1.5))
+                .frame(width: boxRect.width, height: boxRect.height)
+                .position(x: boxRect.midX, y: boxRect.midY)
+                .allowsHitTesting(false)
+
+            Path { p in
+                p.move(to: CGPoint(x: boxRect.midX, y: boxRect.minY))
+                p.addLine(to: CGPoint(x: boxRect.midX, y: boxRect.minY - 16))
+            }
+            .stroke(Color.accentColor.opacity(0.85), lineWidth: 1.2)
+            .allowsHitTesting(false)
+
+            // Rotation handle
+            Circle()
+                .fill(Color.white)
+                .overlay(Circle().stroke(Color.accentColor, lineWidth: 1.6))
+                .frame(width: 10, height: 10)
+                .position(x: boxRect.midX, y: boxRect.minY - 18)
+                .gesture(
+                    DragGesture(coordinateSpace: .global)
+                        .onChanged { val in
+                            onBegin()
+                            let dx = val.translation.width - lastTranslation.width
+                            lastTranslation = val.translation
+                            onRotateDelta(dx * 0.55)
+                        }
+                        .onEnded { _ in onEnd() }
+                )
+
+            // 4 corner scale handles
+            cornerHandle(x: boxRect.minX, y: boxRect.minY, signX: -1, signY: -1)
+            cornerHandle(x: boxRect.maxX, y: boxRect.minY, signX: 1, signY: -1)
+            cornerHandle(x: boxRect.minX, y: boxRect.maxY, signX: -1, signY: 1)
+            cornerHandle(x: boxRect.maxX, y: boxRect.maxY, signX: 1, signY: 1)
+        }
+    }
+
+    private func cornerHandle(x: CGFloat, y: CGFloat, signX: CGFloat, signY: CGFloat) -> some View {
+        Rectangle()
+            .fill(Color.white)
+            .overlay(Rectangle().stroke(Color.accentColor, lineWidth: 1.5))
+            .frame(width: 8, height: 8)
+            .position(x: x, y: y)
+            .gesture(
+                DragGesture(coordinateSpace: .global)
+                    .onChanged { val in
+                        onBegin()
+                        let dx = val.translation.width - lastTranslation.width
+                        let dy = val.translation.height - lastTranslation.height
+                        lastTranslation = val.translation
+                        onScaleDelta((dx * signX + dy * signY) * 0.004)
+                    }
+                    .onEnded { _ in onEnd() }
+            )
     }
 }
 

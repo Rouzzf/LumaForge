@@ -353,5 +353,18 @@
   "video.addMarker": "添加标记",
   "video.rippleDelete": "波纹删除",
   "shortcuts.title": "快捷键速查表",
-  "shortcuts.doubleClickReset": "提示：双击任意滑块标签即可重置为默认值。"
+  "shortcuts.doubleClickReset": "提示：双击任意滑块标签即可重置为默认值。",
+
+  "tool.brush": "画笔工具",
+  "tool.eraser": "橡皮擦",
+  "brush.size": "笔刷大小",
+  "brush.hardness": "硬度",
+  "keyframe.section": "关键帧动画",
+  "keyframe.positionX": "位置 X",
+  "keyframe.positionY": "位置 Y",
+  "keyframe.scale": "缩放",
+  "keyframe.rotationZ": "旋转 Z",
+  "keyframe.opacity": "不透明度",
+  "keyframe.easing": "缓动曲线",
+  "autosave.recovered": "已自动保存恢复快照"
 }

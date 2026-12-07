@@ -64,11 +64,18 @@ public final class RenderEngine: @unchecked Sendable {
     public let scene3DRenderer: Scene3DRenderer
     public let shaderCompiler: RuntimeMetalShaderCompiler
 
-    private var imageCache: [URL: CIImage] = [:]
+    private final class CachedCIImage: NSObject {
+        let image: CIImage
+        init(image: CIImage) { self.image = image }
+    }
+
+    private let imageCache = NSCache<NSURL, CachedCIImage>()
+    public var cachedImageCountLimit: Int { imageCache.countLimit }
     private var lutCache: [UUID: ParsedLUT] = [:]
     private let cacheLock = NSLock()
 
     public init() {
+        imageCache.countLimit = 48
         let dev = MTLCreateSystemDefaultDevice()
         let queue = dev?.makeCommandQueue()
         self.device = dev
@@ -121,6 +128,11 @@ public final class RenderEngine: @unchecked Sendable {
                 time: time,
                 visitedDocIDs: nextVisited
             ) else { continue }
+
+            // Paint & Eraser strokes on this layer
+            if !layer.paintStrokes.isEmpty {
+                layerImage = applyPaintStrokes(layer.paintStrokes, onto: layerImage, canvasExtent: extent)
+            }
 
             // Color grading (non-RAW color adjustments)
             if !layer.colorAdjustments.isNeutral {
@@ -354,17 +366,115 @@ public final class RenderEngine: @unchecked Sendable {
     }
 
     private func loadCachedRaster(url: URL, canvasExtent: CGRect) -> CIImage? {
-        cacheLock.lock()
-        let cached = imageCache[url]
-        cacheLock.unlock()
-        if let cached {
-            return fitImage(cached, in: canvasExtent)
+        let nsURL = url as NSURL
+        if let cached = imageCache.object(forKey: nsURL) {
+            return fitImage(cached.image, in: canvasExtent)
         }
         guard let loaded = CIImage(contentsOf: url) else { return nil }
-        cacheLock.lock()
-        imageCache[url] = loaded
-        cacheLock.unlock()
+        imageCache.setObject(CachedCIImage(image: loaded), forKey: nsURL)
         return fitImage(loaded, in: canvasExtent)
+    }
+
+    public func layerBounds(for layer: ImageLayer, in document: ImageDocument) -> CGRect {
+        let w = CGFloat(document.width)
+        let h = CGFloat(document.height)
+        var baseW = w * 0.65
+        var baseH = h * 0.55
+
+        switch layer.kind {
+        case .shape:
+            if let s = layer.shapeSpec {
+                baseW = CGFloat(s.width)
+                baseH = CGFloat(s.height)
+            }
+        case .text:
+            if let t = layer.textSpec {
+                let lines = max(1, t.text.split(separator: "\n").count)
+                let maxChars = t.text.split(separator: "\n").map(\.count).max() ?? 6
+                baseW = min(w * 0.9, max(180, CGFloat(maxChars) * CGFloat(t.fontSize) * 0.62))
+                baseH = min(h * 0.9, max(80, CGFloat(lines) * CGFloat(t.fontSize) * 1.35))
+            }
+        case .model3D:
+            baseW = min(w, h) * 0.52
+            baseH = baseW
+        case .raster, .rawImage, .nestedComp, .group:
+            baseW = w * 0.72
+            baseH = h * 0.72
+        case .adjustment:
+            baseW = w
+            baseH = h
+        }
+
+        let scaledW = baseW * CGFloat(max(0.1, layer.transform.scaleX))
+        let scaledH = baseH * CGFloat(max(0.1, layer.transform.scaleY))
+        let cx = w * 0.5 + CGFloat(layer.transform.x)
+        let cy = h * 0.5 + CGFloat(layer.transform.y)
+        return CGRect(x: cx - scaledW * 0.5, y: cy - scaledH * 0.5, width: scaledW, height: scaledH)
+    }
+
+    /// Top-down layer hit testing in canvas coordinates (origin bottom-left, matching CoreImage).
+    public func hitTestLayer(at canvasPoint: CGPoint, in document: ImageDocument) -> UUID? {
+        for layer in document.layers.reversed() where layer.isVisible && !layer.isLocked && layer.kind != .adjustment {
+            let bounds = layerBounds(for: layer, in: document)
+            if bounds.contains(canvasPoint) {
+                return layer.id
+            }
+        }
+        return nil
+    }
+
+    private func applyPaintStrokes(_ strokes: [PaintStroke], onto baseImage: CIImage, canvasExtent: CGRect) -> CIImage {
+        let w = max(1, Int(canvasExtent.width))
+        let h = max(1, Int(canvasExtent.height))
+        guard let ctx = makeBitmapContext(width: w, height: h) else { return baseImage }
+
+        if let baseCG = ciContext.createCGImage(baseImage.cropped(to: canvasExtent), from: canvasExtent) {
+            ctx.draw(baseCG, in: CGRect(x: 0, y: 0, width: w, height: h))
+        }
+
+        let cs = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        for stroke in strokes where !stroke.points.isEmpty {
+            ctx.saveGState()
+            if stroke.isEraser {
+                ctx.setBlendMode(.clear)
+            } else {
+                ctx.setBlendMode(.normal)
+            }
+
+            let c = stroke.color
+            let alpha = stroke.isEraser ? 1.0 : stroke.opacity * c.a
+            let centerColor = CGColor(red: c.r, green: c.g, blue: c.b, alpha: alpha)
+            let edgeColor = CGColor(red: c.r, green: c.g, blue: c.b, alpha: alpha * max(0.0, stroke.hardness * 0.85))
+            let radius = max(2.0, CGFloat(stroke.size) * 0.5)
+
+            for idx in 0..<stroke.points.count {
+                let pt = stroke.points[idx]
+                let px = CGFloat(pt.x) * CGFloat(w)
+                let py = CGFloat(pt.y) * CGFloat(h)
+                let prev = idx > 0 ? stroke.points[idx - 1] : pt
+                let prevX = CGFloat(prev.x) * CGFloat(w)
+                let prevY = CGFloat(prev.y) * CGFloat(h)
+
+                let dist = hypot(px - prevX, py - prevY)
+                let step = max(2.0, radius * 0.35)
+                let steps = max(1, Int(ceil(dist / step)))
+                for s in 0...steps {
+                    let frac = steps == 0 ? 1.0 : CGFloat(s) / CGFloat(steps)
+                    let ix = prevX + (px - prevX) * frac
+                    let iy = prevY + (py - prevY) * frac
+                    let center = CGPoint(x: ix, y: iy)
+                    if stroke.hardness >= 0.92 {
+                        ctx.setFillColor(centerColor)
+                        ctx.fillEllipse(in: CGRect(x: ix - radius, y: iy - radius, width: radius * 2, height: radius * 2))
+                    } else if let grad = CGGradient(colorsSpace: cs, colors: [centerColor, edgeColor, CGColor(red: c.r, green: c.g, blue: c.b, alpha: 0)] as CFArray, locations: [0.0, CGFloat(max(0.05, stroke.hardness)), 1.0]) {
+                        ctx.drawRadialGradient(grad, startCenter: center, startRadius: 0, endCenter: center, endRadius: radius, options: [])
+                    }
+                }
+            }
+            ctx.restoreGState()
+        }
+
+        return ctx.makeImage().map { CIImage(cgImage: $0) } ?? baseImage
     }
 
     private func fitImage(_ image: CIImage, in canvasExtent: CGRect) -> CIImage {

@@ -187,6 +187,7 @@ public struct ImageLayer: Codable, Equatable, Hashable, Sendable, Identifiable {
     public var mask: MaskSpec
     public var colorAdjustments: ColorAdjustments
     public var effects: [EffectInstance]
+    public var paintStrokes: [PaintStroke]
     public var children: [ImageLayer]
 
     public init(
@@ -208,6 +209,7 @@ public struct ImageLayer: Codable, Equatable, Hashable, Sendable, Identifiable {
         mask: MaskSpec = MaskSpec(),
         colorAdjustments: ColorAdjustments = .neutral,
         effects: [EffectInstance] = [],
+        paintStrokes: [PaintStroke] = [],
         children: [ImageLayer] = []
     ) {
         self.id = id
@@ -228,7 +230,32 @@ public struct ImageLayer: Codable, Equatable, Hashable, Sendable, Identifiable {
         self.mask = mask
         self.colorAdjustments = colorAdjustments
         self.effects = effects
+        self.paintStrokes = paintStrokes
         self.children = children
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        kind = try c.decode(ImageLayerKind.self, forKey: .kind)
+        assetID = try c.decodeIfPresent(UUID.self, forKey: .assetID)
+        nestedImageDocID = try c.decodeIfPresent(UUID.self, forKey: .nestedImageDocID)
+        shapeSpec = try c.decodeIfPresent(ShapeSpec.self, forKey: .shapeSpec)
+        textSpec = try c.decodeIfPresent(TextStyleSpec.self, forKey: .textSpec)
+        model3DSpec = try c.decodeIfPresent(Model3DSpec.self, forKey: .model3DSpec)
+        rawSettings = try c.decodeIfPresent(RAWDevelopSettings.self, forKey: .rawSettings)
+        transform = try c.decodeIfPresent(Transform3D.self, forKey: .transform) ?? .identity
+        opacity = try c.decodeIfPresent(Double.self, forKey: .opacity) ?? 1.0
+        blendMode = try c.decodeIfPresent(BlendMode.self, forKey: .blendMode) ?? .normal
+        isVisible = try c.decodeIfPresent(Bool.self, forKey: .isVisible) ?? true
+        isLocked = try c.decodeIfPresent(Bool.self, forKey: .isLocked) ?? false
+        clippingMask = try c.decodeIfPresent(Bool.self, forKey: .clippingMask) ?? false
+        mask = try c.decodeIfPresent(MaskSpec.self, forKey: .mask) ?? MaskSpec()
+        colorAdjustments = try c.decodeIfPresent(ColorAdjustments.self, forKey: .colorAdjustments) ?? .neutral
+        effects = try c.decodeIfPresent([EffectInstance].self, forKey: .effects) ?? []
+        paintStrokes = try c.decodeIfPresent([PaintStroke].self, forKey: .paintStrokes) ?? []
+        children = try c.decodeIfPresent([ImageLayer].self, forKey: .children) ?? []
     }
 }
 
@@ -476,6 +503,7 @@ public struct VideoClip: Codable, Equatable, Hashable, Sendable, Identifiable {
     public var transitionIn: TransitionSpec?
     public var transitionOut: TransitionSpec?
     public var audioGainDB: Double
+    public var keyframes: ClipKeyframes
 
     public init(
         id: UUID = UUID(),
@@ -493,7 +521,8 @@ public struct VideoClip: Codable, Equatable, Hashable, Sendable, Identifiable {
         effects: [EffectInstance] = [],
         transitionIn: TransitionSpec? = nil,
         transitionOut: TransitionSpec? = nil,
-        audioGainDB: Double = 0
+        audioGainDB: Double = 0,
+        keyframes: ClipKeyframes = .empty
     ) {
         self.id = id
         self.name = name
@@ -511,6 +540,28 @@ public struct VideoClip: Codable, Equatable, Hashable, Sendable, Identifiable {
         self.transitionIn = transitionIn
         self.transitionOut = transitionOut
         self.audioGainDB = audioGainDB
+        self.keyframes = keyframes
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        sourceKind = try c.decode(VideoClipSourceKind.self, forKey: .sourceKind)
+        startTime = try c.decode(Double.self, forKey: .startTime)
+        duration = try c.decode(Double.self, forKey: .duration)
+        trimIn = try c.decodeIfPresent(Double.self, forKey: .trimIn) ?? 0
+        speed = try c.decodeIfPresent(Double.self, forKey: .speed) ?? 1.0
+        isReversed = try c.decodeIfPresent(Bool.self, forKey: .isReversed) ?? false
+        opacity = try c.decodeIfPresent(Double.self, forKey: .opacity) ?? 1.0
+        blendMode = try c.decodeIfPresent(BlendMode.self, forKey: .blendMode) ?? .normal
+        transform = try c.decodeIfPresent(Transform3D.self, forKey: .transform) ?? .identity
+        colorAdjustments = try c.decodeIfPresent(ColorAdjustments.self, forKey: .colorAdjustments) ?? .neutral
+        effects = try c.decodeIfPresent([EffectInstance].self, forKey: .effects) ?? []
+        transitionIn = try c.decodeIfPresent(TransitionSpec.self, forKey: .transitionIn)
+        transitionOut = try c.decodeIfPresent(TransitionSpec.self, forKey: .transitionOut)
+        audioGainDB = try c.decodeIfPresent(Double.self, forKey: .audioGainDB) ?? 0
+        keyframes = try c.decodeIfPresent(ClipKeyframes.self, forKey: .keyframes) ?? .empty
     }
 }
 
@@ -854,7 +905,19 @@ public struct LumaProject: Codable, Equatable, Sendable, Identifiable {
                     startTime: 4.8,
                     duration: 3.8,
                     transform: Transform3D(x: 0, y: -320),
-                    transitionIn: TransitionSpec(transitionID: "slideLeft", duration: 0.4)
+                    transitionIn: TransitionSpec(transitionID: "slideLeft", duration: 0.4),
+                    keyframes: ClipKeyframes(
+                        positionY: [
+                            Keyframe(time: 0.0, value: -420, easing: EasingCurve(preset: .easeOut)),
+                            Keyframe(time: 0.65, value: -310, easing: EasingCurve(preset: .easeInOut))
+                        ],
+                        opacity: [
+                            Keyframe(time: 0.0, value: 0.0, easing: EasingCurve(preset: .easeInOut)),
+                            Keyframe(time: 0.5, value: 1.0, easing: EasingCurve(preset: .linear)),
+                            Keyframe(time: 3.3, value: 1.0, easing: EasingCurve(preset: .easeInOut)),
+                            Keyframe(time: 3.8, value: 0.0)
+                        ]
+                    )
                 )
             ]
         )
