@@ -75,6 +75,7 @@ public final class VideoExporter: @unchecked Sendable {
         to destinationURL: URL,
         progress: (@Sendable (Double) -> Void)? = nil
     ) async throws {
+        try Task.checkCancellation()
         if codec == .fcpxml {
             try FCPXMLExporter.export(document: document, to: destinationURL)
             progress?(1.0)
@@ -88,6 +89,8 @@ public final class VideoExporter: @unchecked Sendable {
             try exportPNGSequence(document: document, project: project, packageURL: packageURL, toDirectory: destinationURL, progress: progress)
             return
         }
+
+        try Task.checkCancellation()
 
         let fm = FileManager.default
         if fm.fileExists(atPath: destinationURL.path) {
@@ -195,11 +198,22 @@ public final class VideoExporter: @unchecked Sendable {
         nonisolated(unsafe) let aRef = audioInput
         let fmtRef = audioFormatDesc
 
+        let cancelledLock = NSLock()
+        nonisolated(unsafe) var isCancelled = false
+        let checkCancelled: @Sendable () -> Bool = { cancelledLock.withLock { isCancelled } }
+
         nonisolated(unsafe) var frameIdx = 0
         nonisolated(unsafe) var videoDone = false
         group.enter()
         vRef.requestMediaDataWhenReady(on: videoQueue) {
             while vRef.isReadyForMoreMediaData && !videoDone {
+                if Task.isCancelled || checkCancelled() {
+                    recordError(CancellationError())
+                    videoDone = true
+                    vRef.markAsFinished()
+                    group.leave()
+                    return
+                }
                 if wRef.status != .writing {
                     recordError(wRef.error ?? VideoExporterError.writerSetupFailed("Writer status \(wRef.status.rawValue)"))
                     videoDone = true
@@ -301,15 +315,29 @@ public final class VideoExporter: @unchecked Sendable {
             }
         }
 
-        await withCheckedContinuation { continuation in
-            group.notify(queue: DispatchQueue.global(qos: .userInitiated)) {
-                continuation.resume()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                group.notify(queue: DispatchQueue.global(qos: .userInitiated)) {
+                    continuation.resume()
+                }
             }
+        } onCancel: {
+            cancelledLock.withLock { isCancelled = true }
+            wRef.cancelWriting()
+        }
+
+        if Task.isCancelled || checkCancelled() {
+            writer.cancelWriting()
+            try? fm.removeItem(at: destinationURL)
+            throw CancellationError()
         }
 
         let capturedError = errorLock.withLock { exportError }
         if let capturedError {
             writer.cancelWriting()
+            if capturedError is CancellationError {
+                try? fm.removeItem(at: destinationURL)
+            }
             throw capturedError
         }
 

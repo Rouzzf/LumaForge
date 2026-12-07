@@ -9,12 +9,14 @@ import LumaPlugins
 import LumaRender
 import LumaVideo
 import Observation
+import QuartzCore
 import UniformTypeIdentifiers
 
 public enum ImageTool: String, CaseIterable, Sendable {
     case select
     case brush
     case eraser
+    case crop
     case text
     case shape
     case model3D
@@ -71,6 +73,7 @@ public final class StudioViewModel {
     public var brushHardness: Double = 0.72
     public var brushColor: ColorRGBA = ColorRGBA(r: 0.25, g: 0.72, b: 1.0, a: 1)
     public var editingTextInline: Bool = false
+    public var cropRect: Rect2D = Rect2D(x: 0.1, y: 0.1, width: 0.8, height: 0.8)
 
     // Audio Studio State
     public var selectedAudioTrackID: UUID?
@@ -89,12 +92,17 @@ public final class StudioViewModel {
     public var clipThumbnails: [UUID: [CGImage]] = [:]
     public var timelineZoom: Double = 70.0 // pixels per second
 
-    // Export State
+    // Export & Recovery State
     public var isExporting: Bool = false
     public var exportProgress: Double = 0
+    public var hasUnsavedChanges: Bool = false
+    public var pendingRecoveryURL: URL?
 
     private var playbackTimer: Timer?
+    private var lastPlaybackWallTime: CFTimeInterval = 0
+    private var playbackTickCount: Int = 0
     private var activePaintStrokeID: UUID?
+    public var exportTask: Task<Void, Never>?
 
     public init(project: LumaProject = .makeStarterProject()) {
         self.project = project
@@ -106,6 +114,51 @@ public final class StudioViewModel {
         refreshVideoPreview()
         refreshAudioWaveforms()
         refreshHistogram()
+        checkAvailableRecoveries()
+    }
+
+    public func checkAvailableRecoveries() {
+        let candidates = autosave.availableRecoveries()
+        pendingRecoveryURL = candidates.first
+    }
+
+    public func restorePendingRecovery() {
+        guard let url = pendingRecoveryURL else { return }
+        do {
+            let restored = try autosave.loadRecovery(at: url)
+            stopAllPlayback()
+            history.clear()
+            project = restored
+            packageURL = nil
+            selectedLayerID = restored.imageDocuments.first?.layers.last?.id
+            selectedAudioTrackID = restored.audioDocuments.first?.tracks.first?.id
+            selectedVideoClipID = restored.videoDocuments.first?.tracks.first?.clips.first?.id
+            hasUnsavedChanges = true
+            imageRenderVersion += 1
+            videoPipeline.invalidateCache()
+            refreshVideoPreview()
+            refreshAudioWaveforms()
+            refreshHistogram()
+            pendingRecoveryURL = nil
+            statusMessage = l10n.t("autosave.recovered")
+        } catch {
+            statusMessage = error.localizedDescription
+            pendingRecoveryURL = nil
+        }
+    }
+
+    public func dismissPendingRecovery() {
+        if let url = pendingRecoveryURL {
+            try? FileManager.default.removeItem(at: url)
+        }
+        pendingRecoveryURL = nil
+    }
+
+    public func cancelExport() {
+        exportTask?.cancel()
+        exportTask = nil
+        isExporting = false
+        exportProgress = 0
     }
 
     // MARK: - Active Document Accessors
@@ -148,6 +201,7 @@ public final class StudioViewModel {
         mutation(&updated)
         history.record(actionNameKey: actionKey, before: before, after: updated)
         project = updated
+        hasUnsavedChanges = true
         imageRenderVersion += 1
         videoPipeline.invalidateCache()
         refreshVideoPreview()
@@ -163,6 +217,7 @@ public final class StudioViewModel {
         var updated = project
         mutation(&updated)
         project = updated
+        hasUnsavedChanges = true
         imageRenderVersion += 1
         videoPipeline.invalidateCache()
         refreshVideoPreview()
@@ -170,6 +225,7 @@ public final class StudioViewModel {
 
     public func commitInteractiveEdit() {
         history.commitTransaction(finalSnapshot: project)
+        hasUnsavedChanges = true
         refreshHistogram()
         scheduleAutosave()
     }
@@ -215,6 +271,7 @@ public final class StudioViewModel {
         history.clear()
         project = .makeStarterProject()
         packageURL = nil
+        hasUnsavedChanges = false
         selectedLayerID = project.imageDocuments.first?.layers.last?.id
         selectedAudioTrackID = project.audioDocuments.first?.tracks.first?.id
         selectedVideoClipID = project.videoDocuments.first?.tracks.first?.clips.first?.id
@@ -236,6 +293,7 @@ public final class StudioViewModel {
                 history.clear()
                 project = loaded
                 packageURL = url
+                hasUnsavedChanges = false
                 pluginManager.reloadAll(projectURL: url, renderEngine: renderEngine, localization: l10n)
                 selectedLayerID = loaded.imageDocuments.first?.layers.last?.id
                 selectedAudioTrackID = loaded.audioDocuments.first?.tracks.first?.id
@@ -254,6 +312,8 @@ public final class StudioViewModel {
         if !forceSaveAs, let url = packageURL {
             do {
                 try ProjectPackageStore().save(project: project, to: url)
+                hasUnsavedChanges = false
+                autosave.clearRecovery(for: project.id)
                 statusMessage = "Saved \(url.lastPathComponent)"
             } catch {
                 statusMessage = error.localizedDescription
@@ -268,6 +328,8 @@ public final class StudioViewModel {
             do {
                 try ProjectPackageStore().save(project: project, to: finalURL)
                 packageURL = finalURL
+                hasUnsavedChanges = false
+                autosave.clearRecovery(for: project.id)
                 statusMessage = "Saved \(finalURL.lastPathComponent)"
             } catch {
                 statusMessage = error.localizedDescription
@@ -682,16 +744,55 @@ public final class StudioViewModel {
         }
         guard let doc = activeVideoDocument else { return }
         isVideoPlaying = true
-        if let audioDoc = activeAudioDocument {
-            audioEngine.play(document: audioDoc, project: project, packageURL: packageURL, fromSeconds: videoPlayhead)
-        }
-        let fps = max(15.0, min(30.0, doc.fps))
+        let snapshotDoc = doc
+        let snapshotProject = project
+        let snapshotPackageURL = packageURL
+
+        audioEngine.playStream(
+            durationSeconds: snapshotDoc.durationSeconds,
+            sampleRate: 48000,
+            fromSeconds: videoPlayhead,
+            chunkRenderer: { chunkStart, chunkDuration in
+                TimelineAudioMixer.shared.renderVideoTimelineChunk(
+                    document: snapshotDoc,
+                    project: snapshotProject,
+                    packageURL: snapshotPackageURL,
+                    startTime: chunkStart,
+                    chunkDuration: chunkDuration,
+                    sampleRate: 48000
+                )
+            }
+        )
+
+        let fps = max(24.0, min(60.0, doc.fps))
         let step = 1.0 / fps
+        lastPlaybackWallTime = CACurrentMediaTime()
+        playbackTickCount = 0
         playbackTimer?.invalidate()
         playbackTimer = Timer.scheduledTimer(withTimeInterval: step, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, self.isVideoPlaying, let currentDoc = self.activeVideoDocument else { return }
-                self.videoPlayhead += step
+                let now = CACurrentMediaTime()
+                let wallDt = max(0, now - self.lastPlaybackWallTime)
+                self.lastPlaybackWallTime = now
+
+                if let hwClock = self.audioEngine.currentPlaybackSeconds {
+                    self.videoPlayhead = hwClock
+                } else {
+                    self.videoPlayhead += wallDt
+                }
+
+                self.playbackTickCount += 1
+                if self.playbackTickCount % 6 == 0 {
+                    self.videoPipeline.prefetchAhead(
+                        document: currentDoc,
+                        project: self.project,
+                        packageURL: self.packageURL,
+                        from: self.videoPlayhead,
+                        frameCount: 8
+                    )
+                }
+
                 if self.videoPlayhead >= currentDoc.durationSeconds {
                     self.videoPlayhead = 0
                     self.isVideoPlaying = false
@@ -1071,6 +1172,18 @@ public final class StudioViewModel {
         commitInteractiveEdit()
     }
 
+    public func applyCanvasCrop() {
+        let targetRect = cropRect
+        mutateProject(actionKey: "tool.crop") { proj in
+            let docIdx = proj.imageDocuments.firstIndex(where: { $0.id == proj.activeImageDocID }) ?? 0
+            guard docIdx < proj.imageDocuments.count else { return }
+            ImageMath.cropDocument(&proj.imageDocuments[docIdx], toNormalizedRect: targetRect)
+        }
+        cropRect = Rect2D(x: 0.1, y: 0.1, width: 0.8, height: 0.8)
+        activeImageTool = .select
+        canvasPan = .zero
+    }
+
     public func toggleKeyframe(property: KeyframeProperty) {
         guard let clip = selectedVideoClip else { return }
         let localTime = max(0, min(clip.duration, videoPlayhead - clip.startTime))
@@ -1093,6 +1206,46 @@ public final class StudioViewModel {
                         KeyframeEvaluator.upsert(value: currentVal, at: localTime, in: &list)
                     }
                     proj.videoDocuments[docIdx].tracks[tIdx].clips[cIdx].keyframes.setKeyframeList(list, for: property)
+                    return
+                }
+            }
+        }
+    }
+
+    public func moveVideoClipKeyframe(clipID: UUID, fromTime: Double, toTime: Double) {
+        mutateWithoutRecording { proj in
+            let docIdx = proj.videoDocuments.firstIndex(where: { $0.id == proj.activeVideoDocID }) ?? 0
+            for tIdx in proj.videoDocuments[docIdx].tracks.indices {
+                if let cIdx = proj.videoDocuments[docIdx].tracks[tIdx].clips.firstIndex(where: { $0.id == clipID }) {
+                    let dur = proj.videoDocuments[docIdx].tracks[tIdx].clips[cIdx].duration
+                    _ = proj.videoDocuments[docIdx].tracks[tIdx].clips[cIdx].keyframes.moveAllKeyframes(
+                        near: fromTime,
+                        to: toTime,
+                        maxDuration: dur
+                    )
+                    return
+                }
+            }
+        }
+    }
+
+    public func setSelectedClipKeyframeEasing(property: KeyframeProperty, preset: EasingPreset) {
+        guard let clip = selectedVideoClip else { return }
+        let localTime = max(0, min(clip.duration, videoPlayhead - clip.startTime))
+        mutateProject(actionKey: "keyframe.curve") { proj in
+            let docIdx = proj.videoDocuments.firstIndex(where: { $0.id == proj.activeVideoDocID }) ?? 0
+            for tIdx in proj.videoDocuments[docIdx].tracks.indices {
+                if let cIdx = proj.videoDocuments[docIdx].tracks[tIdx].clips.firstIndex(where: { $0.id == clip.id }) {
+                    var kfs = proj.videoDocuments[docIdx].tracks[tIdx].clips[cIdx].keyframes
+                    if !kfs.setEasing(EasingCurve(preset: preset), near: localTime, for: property) {
+                        var list = kfs.keyframeList(for: property)
+                        if !list.isEmpty {
+                            let nearestIdx = list.enumerated().min(by: { abs($0.element.time - localTime) < abs($1.element.time - localTime) })?.offset ?? 0
+                            list[nearestIdx].easing = EasingCurve(preset: preset)
+                            kfs.setKeyframeList(list, for: property)
+                        }
+                    }
+                    proj.videoDocuments[docIdx].tracks[tIdx].clips[cIdx].keyframes = kfs
                     return
                 }
             }

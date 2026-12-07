@@ -119,6 +119,29 @@ struct StudioRootView: View {
             TopStudioBar(vm: vm)
             Divider()
 
+            if vm.pendingRecoveryURL != nil {
+                HStack(spacing: 10) {
+                    Image(systemName: "arrow.counterclockwise.circle.fill")
+                        .foregroundStyle(.orange)
+                    Text(vm.l10n.t("recovery.banner"))
+                        .font(.system(size: 11.5, weight: .medium))
+                    Spacer()
+                    Button(vm.l10n.t("recovery.restore")) {
+                        vm.restorePendingRecovery()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    Button(vm.l10n.t("recovery.dismiss")) {
+                        vm.dismissPendingRecovery()
+                    }
+                    .controlSize(.small)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(Color.orange.opacity(0.12))
+                Divider()
+            }
+
             ZStack(alignment: .trailing) {
                 VStack(spacing: 0) {
                     ZStack {

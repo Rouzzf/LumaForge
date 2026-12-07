@@ -366,5 +366,12 @@
   "keyframe.rotationZ": "旋转 Z",
   "keyframe.opacity": "不透明度",
   "keyframe.easing": "缓动曲线",
-  "autosave.recovered": "已自动保存恢复快照"
+  "autosave.recovered": "已自动保存恢复快照",
+  "tool.crop": "画布裁切",
+  "crop.apply": "应用裁切",
+  "recovery.banner": "检测到上次未保存的自动恢复快照，是否恢复上次工作进度？",
+  "recovery.restore": "立即恢复",
+  "recovery.dismiss": "忽略",
+  "export.cancel": "取消导出",
+  "keyframe.curve": "曲线"
 }

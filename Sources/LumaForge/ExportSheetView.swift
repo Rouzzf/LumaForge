@@ -77,6 +77,13 @@ struct ExportSheetView: View {
             }
 
             HStack {
+                if vm.isExporting {
+                    Button(vm.l10n.t("export.cancel"), role: .destructive) {
+                        vm.cancelExport()
+                        statusText = vm.l10n.t("export.cancel")
+                    }
+                    .controlSize(.regular)
+                }
                 Spacer()
                 Button(vm.l10n.t("common.export")) {
                     runExport()
@@ -128,7 +135,7 @@ struct ExportSheetView: View {
             let projSnapshot = vm.project
             let pkgURL = vm.packageURL
             let codec = videoCodec
-            Task {
+            vm.exportTask = Task {
                 do {
                     try await vm.videoExporter.exportVideo(document: doc, project: projSnapshot, packageURL: pkgURL, codec: codec, to: dest) { p in
                         Task { @MainActor in
@@ -136,9 +143,15 @@ struct ExportSheetView: View {
                         }
                     }
                     vm.isExporting = false
+                    vm.exportTask = nil
                     statusText = "\(vm.l10n.t("export.success")): \(dest.lastPathComponent)"
+                } catch is CancellationError {
+                    vm.isExporting = false
+                    vm.exportTask = nil
+                    statusText = vm.l10n.t("export.cancel")
                 } catch {
                     vm.isExporting = false
+                    vm.exportTask = nil
                     statusText = error.localizedDescription
                 }
             }

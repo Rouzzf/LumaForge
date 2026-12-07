@@ -4,6 +4,7 @@ import SwiftUI
 
 struct VideoStudioView: View {
     @Bindable var vm: StudioViewModel
+    @State private var selectedKeyframeProperty: KeyframeProperty = .positionY
 
     var body: some View {
         HSplitView {
@@ -288,6 +289,9 @@ struct VideoStudioView: View {
                                                 let targetIdx = max(0, min(doc.tracks.count - 1, trackIndex + deltaTracks))
                                                 vm.moveVideoClipAcrossTracks(clipID: clip.id, toTrackID: doc.tracks[targetIdx].id, newStartTime: newStart)
                                             },
+                                            onMoveKeyframe: { fromTime, toTime in
+                                                vm.moveVideoClipKeyframe(clipID: clip.id, fromTime: fromTime, toTime: toTime)
+                                            },
                                             onTrim: { leadDelta, trailDelta in vm.trimVideoClip(clipID: clip.id, leadingDelta: leadDelta, trailingDelta: trailDelta) },
                                             onDragEnd: { vm.commitInteractiveEdit() },
                                             onSplit: {
@@ -377,13 +381,20 @@ struct VideoStudioView: View {
                 let kfs = currentClip.keyframes.keyframeList(for: prop)
                 let hasKf = KeyframeEvaluator.hasKeyframe(near: localTime, in: kfs)
                 HStack(spacing: 6) {
-                    Text(vm.l10n.t(prop.localizationKey))
-                        .font(.system(size: 11))
+                    Button {
+                        selectedKeyframeProperty = prop
+                    } label: {
+                        Text(vm.l10n.t(prop.localizationKey))
+                            .font(.system(size: 11, weight: selectedKeyframeProperty == prop ? .semibold : .regular))
+                            .foregroundStyle(selectedKeyframeProperty == prop ? Color.accentColor : Color.primary)
+                    }
+                    .buttonStyle(.plain)
                     Spacer()
                     Text("\(kfs.count)")
                         .font(.system(size: 10, design: .monospaced))
                         .foregroundStyle(.secondary)
                     Button {
+                        selectedKeyframeProperty = prop
                         vm.toggleKeyframe(property: prop)
                     } label: {
                         Image(systemName: hasKf ? "diamond.fill" : "diamond")
@@ -394,6 +405,28 @@ struct VideoStudioView: View {
                     .help(vm.l10n.t("keyframe.section"))
                 }
             }
+
+            let activeList = currentClip.keyframes.keyframeList(for: selectedKeyframeProperty)
+            let activeEasing = activeList.min(by: { abs($0.time - localTime) < abs($1.time - localTime) })?.easing ?? EasingCurve()
+            Divider()
+            HStack {
+                Text(vm.l10n.t("keyframe.curve"))
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Picker("", selection: Binding(
+                    get: { activeEasing.preset },
+                    set: { vm.setSelectedClipKeyframeEasing(property: selectedKeyframeProperty, preset: $0) }
+                )) {
+                    ForEach(EasingPreset.allCases, id: \.self) { preset in
+                        Text(preset.rawValue).tag(preset)
+                    }
+                }
+                .labelsHidden()
+                .controlSize(.small)
+            }
+            EasingCurvePreview(curve: activeEasing)
+                .frame(height: 54)
         }
 
         ColorGradingSection(l10n: vm.l10n, adjustments: binding.colorAdjustments)
@@ -466,6 +499,7 @@ private struct InteractiveTimelineClipView: View {
     let onDragStart: () -> Void
     let onMoveStartTime: (Double) -> Void
     let onMoveAcrossTracks: (Int, Double) -> Void
+    let onMoveKeyframe: (Double, Double) -> Void
     let onTrim: (Double, Double) -> Void
     let onDragEnd: () -> Void
     let onSplit: () -> Void
@@ -564,16 +598,19 @@ private struct InteractiveTimelineClipView: View {
             }
             .frame(height: 40)
 
-            // Keyframe diamonds along bottom edge
+            // Draggable Keyframe diamonds along bottom edge
             ForEach(Array(kfTimes.enumerated()), id: \.offset) { _, kfT in
-                let ratio = max(0, min(1, kfT / max(0.05, clip.duration)))
-                Rectangle()
-                    .fill(Color.purple)
-                    .overlay(Rectangle().stroke(Color.white.opacity(0.85), lineWidth: 0.7))
-                    .frame(width: 6, height: 6)
-                    .rotationEffect(.degrees(45))
-                    .offset(x: CGFloat(ratio) * max(1, clipW - 8) + 2, y: -3)
-                    .allowsHitTesting(false)
+                DraggableKeyframeDiamond(
+                    kfTime: kfT,
+                    clipDuration: clip.duration,
+                    clipW: clipW,
+                    zoom: zoom,
+                    isLocked: isLocked,
+                    onSelectClip: onSelect,
+                    onDragStart: onDragStart,
+                    onCommitMove: onMoveKeyframe,
+                    onDragEnd: onDragEnd
+                )
             }
         }
         .frame(width: clipW, height: 40)
@@ -616,5 +653,94 @@ private struct InteractiveTimelineClipView: View {
             Button("Ripple Delete", role: .destructive, action: onRippleDelete)
             Button("Delete", role: .destructive, action: onDelete)
         }
+    }
+}
+
+private struct DraggableKeyframeDiamond: View {
+    let kfTime: Double
+    let clipDuration: Double
+    let clipW: CGFloat
+    let zoom: Double
+    let isLocked: Bool
+    let onSelectClip: () -> Void
+    let onDragStart: () -> Void
+    let onCommitMove: (Double, Double) -> Void
+    let onDragEnd: () -> Void
+
+    @State private var dragShiftX: CGFloat = 0
+    @State private var isDragging = false
+
+    var body: some View {
+        let ratio = max(0, min(1, kfTime / max(0.05, clipDuration)))
+        let baseX = CGFloat(ratio) * max(1, clipW - 8) + 2
+        let clampedX = max(2, min(max(2, clipW - 6), baseX + dragShiftX))
+
+        Rectangle()
+            .fill(isDragging ? Color.orange : Color.purple)
+            .overlay(Rectangle().stroke(Color.white.opacity(0.9), lineWidth: 0.8))
+            .frame(width: 7, height: 7)
+            .rotationEffect(.degrees(45))
+            .offset(x: clampedX, y: -3)
+            .gesture(
+                DragGesture(minimumDistance: 1)
+                    .onChanged { val in
+                        guard !isLocked else { return }
+                        if !isDragging {
+                            isDragging = true
+                            onSelectClip()
+                            onDragStart()
+                        }
+                        dragShiftX = val.translation.width
+                    }
+                    .onEnded { val in
+                        guard !isLocked else {
+                            dragShiftX = 0
+                            isDragging = false
+                            return
+                        }
+                        let newTime = max(0, min(clipDuration, kfTime + Double(val.translation.width) / zoom))
+                        onCommitMove(kfTime, newTime)
+                        dragShiftX = 0
+                        isDragging = false
+                        onDragEnd()
+                    }
+            )
+    }
+}
+
+private struct EasingCurvePreview: View {
+    let curve: EasingCurve
+
+    var body: some View {
+        Canvas { ctx, size in
+            let insetX: CGFloat = 6
+            let insetY: CGFloat = 6
+            let w = max(1, size.width - insetX * 2)
+            let h = max(1, size.height - insetY * 2)
+
+            ctx.stroke(
+                Path(CGRect(x: insetX, y: insetY, width: w, height: h)),
+                with: .color(.secondary.opacity(0.25)),
+                lineWidth: 1
+            )
+
+            var path = Path()
+            let steps = 32
+            for s in 0...steps {
+                let p = Double(s) / Double(steps)
+                let yVal = max(-0.15, min(1.15, curve.evaluate(progress: p)))
+                let pt = CGPoint(
+                    x: insetX + CGFloat(p) * w,
+                    y: insetY + (1.0 - CGFloat(yVal)) * h
+                )
+                if s == 0 {
+                    path.move(to: pt)
+                } else {
+                    path.addLine(to: pt)
+                }
+            }
+            ctx.stroke(path, with: .color(.purple), lineWidth: 2)
+        }
+        .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.05)))
     }
 }

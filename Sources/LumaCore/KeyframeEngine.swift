@@ -92,6 +92,29 @@ public struct ClipKeyframes: Codable, Equatable, Hashable, Sendable {
         guard !opacity.isEmpty else { return base }
         return max(0, min(1, KeyframeEvaluator.evaluate(opacity, at: localTime, fallback: base)))
     }
+
+    public mutating func moveAllKeyframes(near oldTime: Double, to newTime: Double, maxDuration: Double? = nil, tolerance: Double = 0.04) -> Bool {
+        let clampedNew = maxDuration.map { min($0, max(0, newTime)) } ?? max(0, newTime)
+        var movedAny = false
+        for prop in KeyframeProperty.allCases {
+            var list = keyframeList(for: prop)
+            if KeyframeEvaluator.moveKeyframe(from: oldTime, to: clampedNew, in: &list, tolerance: tolerance) {
+                setKeyframeList(list, for: prop)
+                movedAny = true
+            }
+        }
+        return movedAny
+    }
+
+    public mutating func setEasing(_ easing: EasingCurve, near time: Double, for property: KeyframeProperty, tolerance: Double = 0.04) -> Bool {
+        var list = keyframeList(for: property)
+        guard let idx = list.firstIndex(where: { abs($0.time - time) <= tolerance }) else {
+            return false
+        }
+        list[idx].easing = easing
+        setKeyframeList(list, for: property)
+        return true
+    }
 }
 
 public enum KeyframeEvaluator {
@@ -137,5 +160,20 @@ public enum KeyframeEvaluator {
 
     public static func hasKeyframe(near time: Double, in keyframes: [Keyframe<Double>], tolerance: Double = 0.04) -> Bool {
         keyframes.contains { abs($0.time - time) <= tolerance }
+    }
+
+    @discardableResult
+    public static func moveKeyframe(
+        from oldTime: Double,
+        to newTime: Double,
+        in keyframes: inout [Keyframe<Double>],
+        tolerance: Double = 0.04
+    ) -> Bool {
+        guard let idx = keyframes.firstIndex(where: { abs($0.time - oldTime) <= tolerance }) else {
+            return false
+        }
+        keyframes[idx].time = max(0, newTime)
+        keyframes.sort { $0.time < $1.time }
+        return true
     }
 }

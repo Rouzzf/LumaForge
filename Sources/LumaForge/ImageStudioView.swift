@@ -98,6 +98,19 @@ struct ImageStudioView: View {
                                 .allowsHitTesting(false)
                         }
 
+                        // Interactive Crop Overlay
+                        if vm.activeImageTool == .crop && !vm.showBeforeAfter {
+                            let ptScale = min(geo.size.width / docW, geo.size.height / docH) * 0.90 * vm.canvasZoom
+                            let ptDrawW = docW * ptScale
+                            let ptDrawH = docH * ptScale
+                            let ptDx = (geo.size.width - ptDrawW) * 0.5 + vm.canvasPan.width
+                            let ptTopY = (geo.size.height - ptDrawH) * 0.5 + vm.canvasPan.height
+                            CanvasCropOverlay(
+                                canvasRect: CGRect(x: ptDx, y: ptTopY, width: ptDrawW, height: ptDrawH),
+                                cropRect: $vm.cropRect
+                            )
+                        }
+
                         // Interactive Selection Bounding Box & Transform Handles
                         if vm.activeImageTool == .select,
                            !vm.showBeforeAfter,
@@ -259,6 +272,10 @@ struct ImageStudioView: View {
                 StudioIconButton(systemImage: "cursorarrow", size: 28, isActive: vm.activeImageTool == .select, helpText: "V") { vm.activeImageTool = .select }
                 StudioIconButton(systemImage: "paintbrush.pointed", size: 28, isActive: vm.activeImageTool == .brush, helpText: "\(vm.l10n.t("tool.brush")) (B)") { vm.activeImageTool = .brush }
                 StudioIconButton(systemImage: "eraser", size: 28, isActive: vm.activeImageTool == .eraser, helpText: "\(vm.l10n.t("tool.eraser")) (E)") { vm.activeImageTool = .eraser }
+                StudioIconButton(systemImage: "crop", size: 28, isActive: vm.activeImageTool == .crop, helpText: "\(vm.l10n.t("tool.crop")) (C)") {
+                    vm.cropRect = Rect2D(x: 0.1, y: 0.1, width: 0.8, height: 0.8)
+                    vm.activeImageTool = .crop
+                }
                 StudioIconButton(systemImage: "textformat", size: 28, isActive: vm.activeImageTool == .text, helpText: vm.l10n.t("action.addTextLayer")) { vm.addTextLayer() }
                 StudioIconButton(systemImage: "square.on.circle", size: 28, isActive: vm.activeImageTool == .shape, helpText: vm.l10n.t("action.addShapeLayer")) { vm.addShapeLayer() }
                 StudioIconButton(systemImage: "cube.transparent", size: 28, isActive: vm.activeImageTool == .model3D, helpText: vm.l10n.t("action.add3DLayer")) { vm.add3DLayer() }
@@ -408,6 +425,17 @@ struct ImageStudioView: View {
                     .labelsHidden()
                     .controlSize(.small)
                 }
+            } else if vm.activeImageTool == .crop {
+                Divider().frame(height: 16)
+                Button(vm.l10n.t("crop.apply")) {
+                    vm.applyCanvasCrop()
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                Button(vm.l10n.t("common.cancel")) {
+                    vm.activeImageTool = .select
+                }
+                .controlSize(.small)
             }
             Spacer()
             StudioIconButton(
@@ -674,6 +702,76 @@ private struct SelectionBoundingBoxOverlay: View {
                         onScaleDelta((dx * signX + dy * signY) * 0.004)
                     }
                     .onEnded { _ in onEnd() }
+            )
+    }
+}
+
+private struct CanvasCropOverlay: View {
+    let canvasRect: CGRect
+    @Binding var cropRect: Rect2D
+    @State private var baseRect: Rect2D?
+
+    var body: some View {
+        let x = canvasRect.minX + CGFloat(cropRect.x) * canvasRect.width
+        let y = canvasRect.minY + CGFloat(cropRect.y) * canvasRect.height
+        let w = CGFloat(cropRect.width) * canvasRect.width
+        let h = CGFloat(cropRect.height) * canvasRect.height
+
+        ZStack(alignment: .topLeading) {
+            // Dimmed outside region inside canvas
+            Path { p in
+                p.addRect(canvasRect)
+                p.addRect(CGRect(x: x, y: y, width: w, height: h))
+            }
+            .fill(Color.black.opacity(0.55), style: FillStyle(eoFill: true))
+            .allowsHitTesting(false)
+
+            // Rule-of-thirds crop border
+            Rectangle()
+                .stroke(Color.white, lineWidth: 1.5)
+                .frame(width: w, height: h)
+                .position(x: x + w * 0.5, y: y + h * 0.5)
+                .allowsHitTesting(false)
+
+            // 4 corner crop handles
+            cropCorner(cx: x, cy: y, isLeft: true, isTop: true)
+            cropCorner(cx: x + w, cy: y, isLeft: false, isTop: true)
+            cropCorner(cx: x, cy: y + h, isLeft: true, isTop: false)
+            cropCorner(cx: x + w, cy: y + h, isLeft: false, isTop: false)
+        }
+    }
+
+    private func cropCorner(cx: CGFloat, cy: CGFloat, isLeft: Bool, isTop: Bool) -> some View {
+        Circle()
+            .fill(Color.white)
+            .overlay(Circle().stroke(Color.orange, lineWidth: 2))
+            .frame(width: 11, height: 11)
+            .position(x: cx, y: cy)
+            .gesture(
+                DragGesture(coordinateSpace: .global)
+                    .onChanged { val in
+                        if baseRect == nil { baseRect = cropRect }
+                        guard let start = baseRect else { return }
+                        let dxNorm = Double(val.translation.width / max(1, canvasRect.width))
+                        let dyNorm = Double(val.translation.height / max(1, canvasRect.height))
+                        var r = start
+                        if isLeft {
+                            let newX = max(0, min(start.x + start.width - 0.1, start.x + dxNorm))
+                            r.width = (start.x + start.width) - newX
+                            r.x = newX
+                        } else {
+                            r.width = max(0.1, min(1.0 - start.x, start.width + dxNorm))
+                        }
+                        if isTop {
+                            let newY = max(0, min(start.y + start.height - 0.1, start.y + dyNorm))
+                            r.height = (start.y + start.height) - newY
+                            r.y = newY
+                        } else {
+                            r.height = max(0.1, min(1.0 - start.y, start.height + dyNorm))
+                        }
+                        cropRect = r
+                    }
+                    .onEnded { _ in baseRect = nil }
             )
     }
 }

@@ -156,3 +156,26 @@ public enum TimelineMath {
         return true
     }
 }
+
+public enum ImageMath {
+    /// Non-destructively crops an ImageDocument to a normalized `[0, 1]` top-left rect, updating canvas size and recentering layers.
+    public static func cropDocument(_ document: inout ImageDocument, toNormalizedRect rect: Rect2D) {
+        let oldW = max(16, document.width)
+        let oldH = max(16, document.height)
+        let nx = max(0.0, min(0.95, rect.x))
+        let ny = max(0.0, min(0.95, rect.y))
+        let nw = max(0.05, min(1.0 - nx, rect.width))
+        let nh = max(0.05, min(1.0 - ny, rect.height))
+
+        let shiftX = ((nx + nw * 0.5) - 0.5) * Double(oldW)
+        let shiftY = (0.5 - (ny + nh * 0.5)) * Double(oldH)
+
+        document.width = max(16, Int((Double(oldW) * nw).rounded()))
+        document.height = max(16, Int((Double(oldH) * nh).rounded()))
+
+        for idx in document.layers.indices {
+            document.layers[idx].transform.x -= shiftX
+            document.layers[idx].transform.y -= shiftY
+        }
+    }
+}

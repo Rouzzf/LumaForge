@@ -46,6 +46,11 @@ struct TopStudioBar: View {
                         Text("LumaForge")
                             .font(.system(size: 13.5, weight: .bold))
                             .lineLimit(1)
+                        if vm.hasUnsavedChanges {
+                            Circle()
+                                .fill(Color.orange)
+                                .frame(width: 6, height: 6)
+                        }
                     }
                     .fixedSize(horizontal: true, vertical: false)
                     .padding(.horizontal, 6)

@@ -66,8 +66,73 @@ public final class VideoMediaStore: @unchecked Sendable {
         init(image: CIImage) { self.image = image }
     }
 
+    private final class SequentialReaderSession {
+        let asset: AVURLAsset
+        let videoTrack: AVAssetTrack
+        let preferredTransform: CGAffineTransform
+        var reader: AVAssetReader
+        var output: AVAssetReaderTrackOutput
+        var lastDeliveredTime: Double
+
+        init?(url: URL, initialStart: Double) {
+            let asset = AVURLAsset(url: url)
+            let sem = DispatchSemaphore(value: 0)
+            nonisolated(unsafe) var foundTrack: AVAssetTrack?
+            nonisolated(unsafe) var loadedTransform: CGAffineTransform = .identity
+            Task.detached {
+                let tracks = try? await asset.loadTracks(withMediaType: .video)
+                foundTrack = tracks?.first
+                if let t = foundTrack {
+                    loadedTransform = (try? await t.load(.preferredTransform)) ?? .identity
+                }
+                sem.signal()
+            }
+            sem.wait()
+
+            guard let track = foundTrack else { return nil }
+            self.asset = asset
+            self.videoTrack = track
+            self.preferredTransform = loadedTransform
+            self.lastDeliveredTime = -1000
+            guard let pair = Self.makeReader(asset: asset, track: track, startSeconds: initialStart) else {
+                return nil
+            }
+            self.reader = pair.0
+            self.output = pair.1
+        }
+
+        static func makeReader(asset: AVURLAsset, track: AVAssetTrack, startSeconds: Double) -> (AVAssetReader, AVAssetReaderTrackOutput)? {
+            guard let reader = try? AVAssetReader(asset: asset) else { return nil }
+            reader.timeRange = CMTimeRange(
+                start: CMTime(seconds: max(0, startSeconds), preferredTimescale: 600),
+                duration: .positiveInfinity
+            )
+            let settings: [String: Any] = [
+                kCVPixelBufferPixelFormatTypeKey as String: Int(kCVPixelFormatType_32BGRA)
+            ]
+            let output = AVAssetReaderTrackOutput(track: track, outputSettings: settings)
+            output.alwaysCopiesSampleData = false
+            guard reader.canAdd(output) else { return nil }
+            reader.add(output)
+            guard reader.startReading() else { return nil }
+            return (reader, output)
+        }
+
+        func reset(to startSeconds: Double) -> Bool {
+            reader.cancelReading()
+            guard let pair = Self.makeReader(asset: asset, track: videoTrack, startSeconds: startSeconds) else {
+                return false
+            }
+            reader = pair.0
+            output = pair.1
+            lastDeliveredTime = -1000
+            return true
+        }
+    }
+
     private let frameCache = NSCache<NSString, CachedFrame>()
     private var generators: [URL: AVAssetImageGenerator] = [:]
+    private var readerSessions: [URL: SequentialReaderSession] = [:]
     private let lock = NSLock()
 
     public init() {
@@ -102,20 +167,97 @@ public final class VideoMediaStore: @unchecked Sendable {
     }
 
     public func frameImage(url: URL, atSeconds seconds: Double) -> CIImage? {
-        let quantized = Int((max(0, seconds) * 30.0).rounded())
+        let clamped = max(0, seconds)
+        let quantized = Int((clamped * 30.0).rounded())
         let key = "\(url.path)#\(quantized)" as NSString
         if let hit = frameCache.object(forKey: key) {
             return hit.image
         }
 
+        if let ci = decodeFrameViaAssetReader(url: url, targetSeconds: clamped) {
+            frameCache.setObject(CachedFrame(image: ci), forKey: key)
+            return ci
+        }
+
         let generator = imageGenerator(for: url)
-        let targetTime = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
+        let targetTime = CMTime(seconds: clamped, preferredTimescale: 600)
         var actualTime = CMTime.zero
         guard let cgImg = try? generator.copyCGImage(at: targetTime, actualTime: &actualTime) else {
             return nil
         }
         let ci = CIImage(cgImage: cgImg)
         frameCache.setObject(CachedFrame(image: ci), forKey: key)
+        return ci
+    }
+
+    /// Decodes a burst of up to `maxFrames` sequential frames using hardware `AVAssetReader`.
+    public func sequentialDecodeBurst(url: URL, from startSeconds: Double = 0, maxFrames: Int = 10) -> [CIImage] {
+        guard let session = SequentialReaderSession(url: url, initialStart: max(0, startSeconds)) else {
+            return []
+        }
+        var frames: [CIImage] = []
+        let limit = max(1, maxFrames)
+        while frames.count < limit, let sample = session.output.copyNextSampleBuffer() {
+            guard let pixelBuffer = CMSampleBufferGetImageBuffer(sample) else { continue }
+            let pts = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample))
+            let ci = makeCIImage(from: pixelBuffer, preferredTransform: session.preferredTransform)
+            let q = Int((max(0, pts) * 30.0).rounded())
+            frameCache.setObject(CachedFrame(image: ci), forKey: "\(url.path)#\(q)" as NSString)
+            frames.append(ci)
+        }
+        session.reader.cancelReading()
+        return frames
+    }
+
+    private func decodeFrameViaAssetReader(url: URL, targetSeconds: Double) -> CIImage? {
+        lock.lock()
+        defer { lock.unlock() }
+
+        let session: SequentialReaderSession
+        if let existing = readerSessions[url] {
+            session = existing
+        } else {
+            guard let created = SequentialReaderSession(url: url, initialStart: max(0, targetSeconds - 0.04)) else {
+                return nil
+            }
+            readerSessions[url] = created
+            session = created
+        }
+
+        let delta = targetSeconds - session.lastDeliveredTime
+        if delta < -0.04 || delta > 0.65 || session.reader.status != .reading {
+            guard session.reset(to: max(0, targetSeconds - 0.04)) else {
+                readerSessions.removeValue(forKey: url)
+                return nil
+            }
+        }
+
+        var latestImage: CIImage?
+        for _ in 0..<24 {
+            guard let sample = session.output.copyNextSampleBuffer() else { break }
+            guard let pixelBuffer = CMSampleBufferGetImageBuffer(sample) else { continue }
+            let pts = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample))
+            let ci = makeCIImage(from: pixelBuffer, preferredTransform: session.preferredTransform)
+            session.lastDeliveredTime = pts
+            let q = Int((max(0, pts) * 30.0).rounded())
+            frameCache.setObject(CachedFrame(image: ci), forKey: "\(url.path)#\(q)" as NSString)
+            latestImage = ci
+            if pts >= targetSeconds - 0.025 {
+                return ci
+            }
+        }
+        return latestImage
+    }
+
+    private func makeCIImage(from pixelBuffer: CVPixelBuffer, preferredTransform: CGAffineTransform) -> CIImage {
+        var ci = CIImage(cvPixelBuffer: pixelBuffer)
+        if !preferredTransform.isIdentity {
+            ci = ci.transformed(by: preferredTransform)
+        }
+        let ext = ci.extent
+        if abs(ext.minX) > 0.5 || abs(ext.minY) > 0.5 {
+            ci = ci.transformed(by: CGAffineTransform(translationX: -ext.minX, y: -ext.minY))
+        }
         return ci
     }
 

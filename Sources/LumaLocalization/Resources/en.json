@@ -366,5 +366,12 @@
   "keyframe.rotationZ": "Rotation Z",
   "keyframe.opacity": "Opacity",
   "keyframe.easing": "Easing",
-  "autosave.recovered": "Recovered unsaved session"
+  "autosave.recovered": "Recovered unsaved session",
+  "tool.crop": "Crop Canvas",
+  "crop.apply": "Apply Crop",
+  "recovery.banner": "Unsaved crash recovery snapshot detected. Restore your previous session?",
+  "recovery.restore": "Restore",
+  "recovery.dismiss": "Dismiss",
+  "export.cancel": "Cancel Export",
+  "keyframe.curve": "Curve"
 }

@@ -1,7 +1,9 @@
 @preconcurrency import AVFoundation
+@preconcurrency import CoreMedia
 import Foundation
 import LumaCore
 import Observation
+import QuartzCore
 
 public enum AudioExportFormat: String, CaseIterable, Sendable, Identifiable {
     case wav
@@ -203,36 +205,92 @@ public enum AudioOfflineMixer {
     }
 
     public static func readStereoSamples(from url: URL, targetSampleRate: Double) -> (left: [Float], right: [Float])? {
-        guard let file = try? AVAudioFile(forReading: url) else { return nil }
-        let frameCount = AVAudioFrameCount(file.length)
-        guard frameCount > 0,
-              let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: file.fileFormat.sampleRate, channels: file.fileFormat.channelCount, interleaved: false),
-              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameCount) else {
-            return nil
+        if let file = try? AVAudioFile(forReading: url) {
+            let frameCount = AVAudioFrameCount(file.length)
+            if frameCount > 0,
+               let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: file.fileFormat.sampleRate, channels: file.fileFormat.channelCount, interleaved: false),
+               let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameCount) {
+                if (try? file.read(into: buffer)) != nil, let floatData = buffer.floatChannelData {
+                    let n = Int(buffer.frameLength)
+                    let ch0 = Array(UnsafeBufferPointer(start: floatData[0], count: n))
+                    let ch1 = format.channelCount > 1 ? Array(UnsafeBufferPointer(start: floatData[1], count: n)) : ch0
+                    return resampleIfNeeded(left: ch0, right: ch1, sourceRate: file.fileFormat.sampleRate, targetRate: targetSampleRate)
+                }
+            }
         }
-        do {
-            try file.read(into: buffer)
-        } catch {
-            return nil
-        }
-        guard let floatData = buffer.floatChannelData else { return nil }
-        let n = Int(buffer.frameLength)
-        let ch0 = Array(UnsafeBufferPointer(start: floatData[0], count: n))
-        let ch1 = format.channelCount > 1 ? Array(UnsafeBufferPointer(start: floatData[1], count: n)) : ch0
+        return readStereoSamplesViaAssetReader(from: url, targetSampleRate: targetSampleRate)
+    }
 
-        if abs(file.fileFormat.sampleRate - targetSampleRate) < 1.0 {
-            return (ch0, ch1)
+    private static func resampleIfNeeded(
+        left: [Float],
+        right: [Float],
+        sourceRate: Double,
+        targetRate: Double
+    ) -> (left: [Float], right: [Float]) {
+        let n = left.count
+        if n == 0 || abs(sourceRate - targetRate) < 1.0 {
+            return (left, right)
         }
-        let ratio = file.fileFormat.sampleRate / targetSampleRate
+        let ratio = sourceRate / targetRate
         let newCount = max(1, Int(Double(n) / ratio))
         var outL = [Float](repeating: 0, count: newCount)
         var outR = [Float](repeating: 0, count: newCount)
         for i in 0..<newCount {
             let srcIdx = min(n - 1, Int(Double(i) * ratio))
-            outL[i] = ch0[srcIdx]
-            outR[i] = ch1[srcIdx]
+            outL[i] = left[srcIdx]
+            outR[i] = right[srcIdx]
         }
         return (outL, outR)
+    }
+
+    private static func readStereoSamplesViaAssetReader(from url: URL, targetSampleRate: Double) -> (left: [Float], right: [Float])? {
+        let asset = AVURLAsset(url: url)
+        let sem = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var audioTracks: [AVAssetTrack] = []
+        Task.detached {
+            audioTracks = (try? await asset.loadTracks(withMediaType: .audio)) ?? []
+            sem.signal()
+        }
+        sem.wait()
+
+        guard !audioTracks.isEmpty, let reader = try? AVAssetReader(asset: asset) else {
+            return nil
+        }
+        let settings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: targetSampleRate,
+            AVNumberOfChannelsKey: 2,
+            AVLinearPCMBitDepthKey: 32,
+            AVLinearPCMIsFloatKey: true,
+            AVLinearPCMIsNonInterleaved: false,
+            AVLinearPCMIsBigEndianKey: false
+        ]
+        let output = AVAssetReaderAudioMixOutput(audioTracks: audioTracks, audioSettings: settings)
+        output.alwaysCopiesSampleData = false
+        guard reader.canAdd(output) else { return nil }
+        reader.add(output)
+        guard reader.startReading() else { return nil }
+
+        var left: [Float] = []
+        var right: [Float] = []
+        while let sample = output.copyNextSampleBuffer() {
+            guard let blockBuffer = CMSampleBufferGetDataBuffer(sample) else { continue }
+            let byteLen = CMBlockBufferGetDataLength(blockBuffer)
+            let floatCount = byteLen / MemoryLayout<Float>.size
+            guard floatCount >= 2 else { continue }
+            var interleaved = [Float](repeating: 0, count: floatCount)
+            CMBlockBufferCopyDataBytes(blockBuffer, atOffset: 0, dataLength: byteLen, destination: &interleaved)
+            let frames = floatCount / 2
+            left.reserveCapacity(left.count + frames)
+            right.reserveCapacity(right.count + frames)
+            for f in 0..<frames {
+                left.append(interleaved[f * 2])
+                right.append(interleaved[f * 2 + 1])
+            }
+        }
+        reader.cancelReading()
+        guard !left.isEmpty else { return nil }
+        return (left, right)
     }
 }
 
@@ -253,8 +311,26 @@ public final class AudioEngineManager {
     private var playbackCompletion: (() -> Void)?
     private var streamingCursorSeconds: Double = 0
     private var streamingDurationSeconds: Double = 0
+    private var playbackOriginSeconds: Double = 0
+    private var playbackWallStart: CFTimeInterval = 0
+    private var activeChunkRenderer: (@Sendable (Double, Double) -> (left: [Float], right: [Float]))?
 
     public init() {}
+
+    /// Hardware-clock-accurate playback playhead position in seconds (zero A/V drift).
+    public var currentPlaybackSeconds: Double? {
+        guard isPlaying else { return nil }
+        let elapsed: Double
+        if let nodeTime = playerNode.lastRenderTime,
+           nodeTime.isSampleTimeValid,
+           let playerTime = playerNode.playerTime(forNodeTime: nodeTime),
+           playerTime.sampleRate > 0 {
+            elapsed = max(0, Double(playerTime.sampleTime) / playerTime.sampleRate)
+        } else {
+            elapsed = max(0, CACurrentMediaTime() - playbackWallStart)
+        }
+        return min(streamingDurationSeconds, playbackOriginSeconds + elapsed)
+    }
 
     public func instantiateAUv3(componentDescription: AudioComponentDescription) async throws -> AVAudioUnit {
         try await AVAudioUnit.instantiate(with: componentDescription, options: [])
@@ -289,11 +365,40 @@ public final class AudioEngineManager {
     }
 
     public func play(document: AudioDocument, project: LumaProject?, packageURL: URL?, fromSeconds startTime: Double = 0, onFinished: (@MainActor () -> Void)? = nil) {
-        stopPlayback()
         let sampleRate = max(22050, document.sampleRate)
-        streamingDurationSeconds = max(1.0, document.durationSeconds)
+        playStream(
+            durationSeconds: max(1.0, document.durationSeconds),
+            sampleRate: sampleRate,
+            fromSeconds: startTime,
+            chunkRenderer: { chunkStart, chunkDuration in
+                let res = AudioOfflineMixer.renderChunk(
+                    document: document,
+                    project: project,
+                    packageURL: packageURL,
+                    startTime: chunkStart,
+                    chunkDuration: chunkDuration
+                )
+                return (res.left, res.right)
+            },
+            onFinished: onFinished
+        )
+    }
+
+    public func playStream(
+        durationSeconds: Double,
+        sampleRate: Double = 48000,
+        fromSeconds startTime: Double = 0,
+        chunkRenderer: @escaping @Sendable (Double, Double) -> (left: [Float], right: [Float]),
+        onFinished: (@MainActor () -> Void)? = nil
+    ) {
+        stopPlayback()
+        let sr = max(22050, sampleRate)
+        streamingDurationSeconds = max(0.5, durationSeconds)
         streamingCursorSeconds = max(0, min(streamingDurationSeconds, startTime))
-        guard let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 2) else { return }
+        playbackOriginSeconds = streamingCursorSeconds
+        playbackWallStart = CACurrentMediaTime()
+        activeChunkRenderer = chunkRenderer
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: sr, channels: 2) else { return }
 
         engine = AVAudioEngine()
         playerNode = AVAudioPlayerNode()
@@ -328,33 +433,25 @@ public final class AudioEngineManager {
             try engine.start()
             isPlaying = true
             playbackCompletion = onFinished
-            scheduleNextStreamChunk(document: document, project: project, packageURL: packageURL, format: format)
-            scheduleNextStreamChunk(document: document, project: project, packageURL: packageURL, format: format)
+            scheduleNextStreamChunk(format: format)
+            scheduleNextStreamChunk(format: format)
             playerNode.play()
         } catch {
             isPlaying = false
+            activeChunkRenderer = nil
         }
     }
 
-    private func scheduleNextStreamChunk(
-        document: AudioDocument,
-        project: LumaProject?,
-        packageURL: URL?,
-        format: AVAudioFormat
-    ) {
-        guard isPlaying, streamingCursorSeconds < streamingDurationSeconds else { return }
+    private func scheduleNextStreamChunk(format: AVAudioFormat) {
+        guard isPlaying,
+              let chunkRenderer = activeChunkRenderer,
+              streamingCursorSeconds < streamingDurationSeconds else { return }
         let chunkSize = min(2.0, streamingDurationSeconds - streamingCursorSeconds)
         guard chunkSize > 0.02 else { return }
 
         let chunkStart = streamingCursorSeconds
         streamingCursorSeconds += chunkSize
-        let chunk = renderChunk(
-            document: document,
-            project: project,
-            packageURL: packageURL,
-            startTime: chunkStart,
-            chunkDuration: chunkSize
-        )
+        let chunk = chunkRenderer(chunkStart, chunkSize)
         let frameCount = chunk.left.count
         guard frameCount > 0,
               let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frameCount)),
@@ -373,7 +470,7 @@ public final class AudioEngineManager {
                     self.stopPlayback()
                     self.playbackCompletion?()
                 } else {
-                    self.scheduleNextStreamChunk(document: document, project: project, packageURL: packageURL, format: format)
+                    self.scheduleNextStreamChunk(format: format)
                 }
             }
         }
@@ -381,6 +478,7 @@ public final class AudioEngineManager {
 
     public func stopPlayback() {
         isPlaying = false
+        activeChunkRenderer = nil
         playerNode.stop()
         engine.mainMixerNode.removeTap(onBus: 0)
         engine.stop()

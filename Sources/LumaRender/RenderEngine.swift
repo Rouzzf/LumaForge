@@ -69,13 +69,33 @@ public final class RenderEngine: @unchecked Sendable {
         init(image: CIImage) { self.image = image }
     }
 
+    private final class CachedPaintSurface: NSObject {
+        let cgImage: CGImage
+        let baseSignature: Int
+        let strokeIDs: [UUID]
+        let lastStrokePointCount: Int
+        init(cgImage: CGImage, baseSignature: Int, strokeIDs: [UUID], lastStrokePointCount: Int) {
+            self.cgImage = cgImage
+            self.baseSignature = baseSignature
+            self.strokeIDs = strokeIDs
+            self.lastStrokePointCount = lastStrokePointCount
+        }
+    }
+
     private let imageCache = NSCache<NSURL, CachedCIImage>()
+    private let paintCache = NSCache<NSString, CachedPaintSurface>()
     public var cachedImageCountLimit: Int { imageCache.countLimit }
     private var lutCache: [UUID: ParsedLUT] = [:]
     private let cacheLock = NSLock()
+    private let paintStatsLock = NSLock()
+    private var _paintCacheHitCount: Int = 0
+    public var paintCacheHitCount: Int {
+        paintStatsLock.withLock { _paintCacheHitCount }
+    }
 
     public init() {
         imageCache.countLimit = 48
+        paintCache.countLimit = 24
         let dev = MTLCreateSystemDefaultDevice()
         let queue = dev?.makeCommandQueue()
         self.device = dev
@@ -129,9 +149,9 @@ public final class RenderEngine: @unchecked Sendable {
                 visitedDocIDs: nextVisited
             ) else { continue }
 
-            // Paint & Eraser strokes on this layer
+            // Paint & Eraser strokes on this layer (O(1) incremental surface cache)
             if !layer.paintStrokes.isEmpty {
-                layerImage = applyPaintStrokes(layer.paintStrokes, onto: layerImage, canvasExtent: extent)
+                layerImage = applyPaintStrokes(layer.paintStrokes, onto: layerImage, canvasExtent: extent, layer: layer)
             }
 
             // Color grading (non-RAW color adjustments)
@@ -423,58 +443,112 @@ public final class RenderEngine: @unchecked Sendable {
         return nil
     }
 
-    private func applyPaintStrokes(_ strokes: [PaintStroke], onto baseImage: CIImage, canvasExtent: CGRect) -> CIImage {
+    private func baseContentSignature(for layer: ImageLayer) -> Int {
+        var hasher = Hasher()
+        hasher.combine(layer.kind)
+        hasher.combine(layer.assetID)
+        hasher.combine(layer.nestedImageDocID)
+        hasher.combine(layer.shapeSpec)
+        hasher.combine(layer.textSpec)
+        hasher.combine(layer.model3DSpec)
+        hasher.combine(layer.rawSettings)
+        return hasher.finalize()
+    }
+
+    private func applyPaintStrokes(_ strokes: [PaintStroke], onto baseImage: CIImage, canvasExtent: CGRect, layer: ImageLayer) -> CIImage {
         let w = max(1, Int(canvasExtent.width))
         let h = max(1, Int(canvasExtent.height))
         guard let ctx = makeBitmapContext(width: w, height: h) else { return baseImage }
 
-        if let baseCG = ciContext.createCGImage(baseImage.cropped(to: canvasExtent), from: canvasExtent) {
+        let cacheKey = "\(layer.id.uuidString)#\(w)x\(h)" as NSString
+        let baseSig = baseContentSignature(for: layer)
+        let incomingIDs = strokes.map(\.id)
+
+        var startStrokeIdx = 0
+        var resumeFromPointIdx = 0
+
+        if let cached = paintCache.object(forKey: cacheKey),
+           cached.baseSignature == baseSig,
+           !cached.strokeIDs.isEmpty,
+           cached.strokeIDs.count <= incomingIDs.count,
+           cached.strokeIDs == Array(incomingIDs.prefix(cached.strokeIDs.count)) {
+            let lastCachedIdx = cached.strokeIDs.count - 1
+            let currentLastPts = strokes[lastCachedIdx].points.count
+            if currentLastPts >= cached.lastStrokePointCount {
+                ctx.draw(cached.cgImage, in: CGRect(x: 0, y: 0, width: w, height: h))
+                startStrokeIdx = lastCachedIdx
+                resumeFromPointIdx = cached.lastStrokePointCount
+                paintStatsLock.withLock { _paintCacheHitCount += 1 }
+            } else if let baseCG = ciContext.createCGImage(baseImage.cropped(to: canvasExtent), from: canvasExtent) {
+                ctx.draw(baseCG, in: CGRect(x: 0, y: 0, width: w, height: h))
+            }
+        } else if let baseCG = ciContext.createCGImage(baseImage.cropped(to: canvasExtent), from: canvasExtent) {
             ctx.draw(baseCG, in: CGRect(x: 0, y: 0, width: w, height: h))
         }
 
         let cs = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-        for stroke in strokes where !stroke.points.isEmpty {
-            ctx.saveGState()
-            if stroke.isEraser {
-                ctx.setBlendMode(.clear)
-            } else {
-                ctx.setBlendMode(.normal)
-            }
-
-            let c = stroke.color
-            let alpha = stroke.isEraser ? 1.0 : stroke.opacity * c.a
-            let centerColor = CGColor(red: c.r, green: c.g, blue: c.b, alpha: alpha)
-            let edgeColor = CGColor(red: c.r, green: c.g, blue: c.b, alpha: alpha * max(0.0, stroke.hardness * 0.85))
-            let radius = max(2.0, CGFloat(stroke.size) * 0.5)
-
-            for idx in 0..<stroke.points.count {
-                let pt = stroke.points[idx]
-                let px = CGFloat(pt.x) * CGFloat(w)
-                let py = CGFloat(pt.y) * CGFloat(h)
-                let prev = idx > 0 ? stroke.points[idx - 1] : pt
-                let prevX = CGFloat(prev.x) * CGFloat(w)
-                let prevY = CGFloat(prev.y) * CGFloat(h)
-
-                let dist = hypot(px - prevX, py - prevY)
-                let step = max(2.0, radius * 0.35)
-                let steps = max(1, Int(ceil(dist / step)))
-                for s in 0...steps {
-                    let frac = steps == 0 ? 1.0 : CGFloat(s) / CGFloat(steps)
-                    let ix = prevX + (px - prevX) * frac
-                    let iy = prevY + (py - prevY) * frac
-                    let center = CGPoint(x: ix, y: iy)
-                    if stroke.hardness >= 0.92 {
-                        ctx.setFillColor(centerColor)
-                        ctx.fillEllipse(in: CGRect(x: ix - radius, y: iy - radius, width: radius * 2, height: radius * 2))
-                    } else if let grad = CGGradient(colorsSpace: cs, colors: [centerColor, edgeColor, CGColor(red: c.r, green: c.g, blue: c.b, alpha: 0)] as CFArray, locations: [0.0, CGFloat(max(0.05, stroke.hardness)), 1.0]) {
-                        ctx.drawRadialGradient(grad, startCenter: center, startRadius: 0, endCenter: center, endRadius: radius, options: [])
-                    }
-                }
-            }
-            ctx.restoreGState()
+        for sIdx in startStrokeIdx..<strokes.count {
+            let stroke = strokes[sIdx]
+            let firstIdx = (sIdx == startStrokeIdx) ? resumeFromPointIdx : 0
+            drawPaintStroke(stroke, startingAtPointIndex: firstIdx, in: ctx, width: w, height: h, colorSpace: cs)
         }
 
-        return ctx.makeImage().map { CIImage(cgImage: $0) } ?? baseImage
+        guard let outCG = ctx.makeImage() else { return baseImage }
+        paintCache.setObject(
+            CachedPaintSurface(
+                cgImage: outCG,
+                baseSignature: baseSig,
+                strokeIDs: incomingIDs,
+                lastStrokePointCount: strokes.last?.points.count ?? 0
+            ),
+            forKey: cacheKey
+        )
+        return CIImage(cgImage: outCG)
+    }
+
+    private func drawPaintStroke(
+        _ stroke: PaintStroke,
+        startingAtPointIndex firstIdx: Int,
+        in ctx: CGContext,
+        width w: Int,
+        height h: Int,
+        colorSpace cs: CGColorSpace
+    ) {
+        guard !stroke.points.isEmpty, firstIdx < stroke.points.count else { return }
+        ctx.saveGState()
+        ctx.setBlendMode(stroke.isEraser ? .clear : .normal)
+
+        let c = stroke.color
+        let alpha = stroke.isEraser ? 1.0 : stroke.opacity * c.a
+        let centerColor = CGColor(red: c.r, green: c.g, blue: c.b, alpha: alpha)
+        let edgeColor = CGColor(red: c.r, green: c.g, blue: c.b, alpha: alpha * max(0.0, stroke.hardness * 0.85))
+        let radius = max(2.0, CGFloat(stroke.size) * 0.5)
+
+        for idx in firstIdx..<stroke.points.count {
+            let pt = stroke.points[idx]
+            let px = CGFloat(pt.x) * CGFloat(w)
+            let py = CGFloat(pt.y) * CGFloat(h)
+            let prev = idx > 0 ? stroke.points[idx - 1] : pt
+            let prevX = CGFloat(prev.x) * CGFloat(w)
+            let prevY = CGFloat(prev.y) * CGFloat(h)
+
+            let dist = hypot(px - prevX, py - prevY)
+            let step = max(2.0, radius * 0.35)
+            let steps = max(1, Int(ceil(dist / step)))
+            for s in 0...steps {
+                let frac = steps == 0 ? 1.0 : CGFloat(s) / CGFloat(steps)
+                let ix = prevX + (px - prevX) * frac
+                let iy = prevY + (py - prevY) * frac
+                let center = CGPoint(x: ix, y: iy)
+                if stroke.hardness >= 0.92 {
+                    ctx.setFillColor(centerColor)
+                    ctx.fillEllipse(in: CGRect(x: ix - radius, y: iy - radius, width: radius * 2, height: radius * 2))
+                } else if let grad = CGGradient(colorsSpace: cs, colors: [centerColor, edgeColor, CGColor(red: c.r, green: c.g, blue: c.b, alpha: 0)] as CFArray, locations: [0.0, CGFloat(max(0.05, stroke.hardness)), 1.0]) {
+                    ctx.drawRadialGradient(grad, startCenter: center, startRadius: 0, endCenter: center, endRadius: radius, options: [])
+                }
+            }
+        }
+        ctx.restoreGState()
     }
 
     private func fitImage(_ image: CIImage, in canvasExtent: CGRect) -> CIImage {
