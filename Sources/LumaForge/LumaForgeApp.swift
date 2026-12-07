@@ -66,6 +66,13 @@ struct LumaForgeMainApp: App {
                 Divider()
                 Button(vm.l10n.t("common.duplicate")) { vm.dispatchAction("edit.duplicate") }
                     .keyboardShortcut("d", modifiers: .command)
+                Button(vm.l10n.t("action.groupLayers")) { vm.groupSelectedLayers() }
+                    .keyboardShortcut("g", modifiers: .command)
+                Button(vm.l10n.t("action.ungroupLayers")) { vm.ungroupSelectedLayer() }
+                    .keyboardShortcut("g", modifiers: [.command, .shift])
+                Divider()
+                Button(vm.l10n.t("view.rulers")) { vm.showRulers.toggle() }
+                    .keyboardShortcut("r", modifiers: .command)
             }
 
             CommandMenu("Studio") {
@@ -95,8 +102,22 @@ struct LumaForgeMainApp: App {
                     }
                 }
                 Button(vm.l10n.t("action.cycleTheme")) { vm.cycleAppearance() }
-                Button(vm.l10n.t("action.toggleLanguage")) { vm.l10n.toggleLanguage() }
-                    .keyboardShortcut("l", modifiers: [.command, .option])
+                Menu(vm.l10n.t("menu.language")) {
+                    ForEach(AppLanguage.allCases) { lang in
+                        Button {
+                            vm.l10n.setLanguage(lang)
+                        } label: {
+                            if vm.l10n.currentLanguage == lang {
+                                Label(lang.displayName, systemImage: "checkmark")
+                            } else {
+                                Text(lang.displayName)
+                            }
+                        }
+                    }
+                    Divider()
+                    Button(vm.l10n.t("action.toggleLanguage")) { vm.l10n.toggleLanguage() }
+                        .keyboardShortcut("l", modifiers: [.command, .option])
+                }
                 Button(vm.l10n.t("menu.plugins")) { vm.showPluginManager = true }
             }
         }

@@ -3,7 +3,6 @@
   "studio.image": "图片",
   "studio.audio": "音频",
   "studio.video": "视频",
-
   "menu.file": "文件",
   "menu.newProject": "新建示例工程",
   "menu.openProject": "打开 .luma 工程…",
@@ -16,7 +15,6 @@
   "menu.commandPalette": "命令面板…",
   "menu.language": "界面语言",
   "menu.plugins": "插件与 MCP…",
-
   "cat.studio": "工作台",
   "cat.edit": "编辑",
   "cat.file": "文件",
@@ -25,7 +23,6 @@
   "cat.video": "视频工作台",
   "cat.crossModal": "跨端联动",
   "cat.app": "应用设置",
-
   "action.switchImage": "切换到图片工作台",
   "action.switchAudio": "切换到音频工作台",
   "action.switchVideo": "切换到视频工作台",
@@ -49,7 +46,6 @@
   "action.extractAudioToAudioStudio": "提取音频到音频工作台",
   "action.toggleLanguage": "切换语言 (EN / 中文)",
   "action.openPlugins": "打开插件与 MCP 管理器",
-
   "common.add": "添加",
   "common.delete": "删除",
   "common.duplicate": "复制",
@@ -73,7 +69,6 @@
   "common.bpm": "节拍 BPM",
   "common.zoom": "缩放",
   "common.fit": "适应窗口",
-
   "layer.kind.raster": "位图图层",
   "layer.kind.rawImage": "RAW 照片",
   "layer.kind.shape": "矢量形状",
@@ -82,7 +77,6 @@
   "layer.kind.adjustment": "调整图层",
   "layer.kind.group": "图层组",
   "layer.kind.nestedComp": "嵌套合成",
-
   "blend.normal": "正常",
   "blend.dissolve": "溶解",
   "blend.darken": "变暗",
@@ -110,7 +104,6 @@
   "blend.saturation": "饱和度",
   "blend.color": "颜色",
   "blend.luminosity": "明度",
-
   "mask.none": "无蒙版",
   "mask.rectangle": "矩形蒙版",
   "mask.ellipse": "椭圆蒙版",
@@ -119,7 +112,6 @@
   "mask.brush": "画笔蒙版",
   "mask.inverted": "反向蒙版",
   "mask.feather": "羽化",
-
   "color.section": "专业调色",
   "color.exposure": "曝光",
   "color.contrast": "对比度",
@@ -133,7 +125,6 @@
   "color.lut": "3D LUT (.cube)",
   "color.importLUT": "导入 .cube LUT…",
   "color.lutIntensity": "LUT 强度",
-
   "raw.section": "RAW 显影",
   "raw.exposureEV": "RAW 曝光 (EV)",
   "raw.temperature": "白平衡色温 (K)",
@@ -143,7 +134,6 @@
   "raw.lumaNoise": "亮度降噪",
   "raw.colorNoise": "彩色降噪",
   "raw.sharpness": "RAW 锐度",
-
   "transform.section": "变换与 2.5D / 3D",
   "transform.posX": "位置 X",
   "transform.posY": "位置 Y",
@@ -154,14 +144,12 @@
   "transform.rotZ": "平面旋转 Z",
   "transform.opacity": "不透明度",
   "transform.blendMode": "混合模式",
-
   "model3d.section": "3D 物体",
   "model3d.primitive": "几何体",
   "model3d.metalness": "金属度",
   "model3d.roughness": "粗糙度",
   "model3d.light": "光照强度",
   "model3d.spin": "自动旋转 (°/s)",
-
   "effect.gaussianBlur": "高斯模糊",
   "effect.motionBlur": "运动模糊",
   "effect.radialBlur": "径向缩放模糊",
@@ -192,7 +180,6 @@
   "effect.strokeOutline": "描边轮廓",
   "effect.colorOverlay": "颜色叠加",
   "effect.gradientOverlay": "渐变叠加",
-
   "transition.crossDissolve": "交叉叠化",
   "transition.flashBlack": "闪黑过渡",
   "transition.flashWhite": "闪白过渡",
@@ -208,7 +195,6 @@
   "transition.blinds": "百叶窗",
   "transition.linearWipe": "线性擦除",
   "transition.circleIris": "圆形光圈",
-
   "audio.trackKind.audio": "音频轨",
   "audio.trackKind.midi": "MIDI 乐器轨",
   "audio.trackKind.bus": "编组总线",
@@ -225,7 +211,6 @@
   "daw.preset.synthPad": "温暖合成铺底",
   "daw.preset.bass": "低音贝斯",
   "daw.preset.drumKit": "工作室鼓组",
-
   "audioFx.eq10": "10 段参量均衡器",
   "audioFx.compressor": "动态压缩器",
   "audioFx.noiseGate": "噪声门",
@@ -238,7 +223,6 @@
   "audioFx.chorus": "合唱 / 镶边",
   "audioFx.distortion": "暖失真 / Lo-Fi",
   "audioFx.loudnessNorm": "LUFS 响度标准化",
-
   "video.trackKind.video": "视频轨",
   "video.trackKind.audio": "音频轨",
   "video.trackKind.midi": "MIDI 轨",
@@ -251,14 +235,12 @@
   "video.speed": "变速倍率",
   "video.transitionIn": "入场转场",
   "video.transitionOut": "出场转场",
-
   "export.title": "导出媒体",
   "export.format": "导出格式",
   "export.quality": "质量",
   "export.preset": "平台预设",
   "export.running": "正在导出…",
   "export.success": "导出完成",
-
   "plugins.title": "插件、着色器与 MCP",
   "plugins.shaders": "Metal 着色器插件",
   "plugins.scripts": "JavaScript 自动化脚本",
@@ -267,14 +249,11 @@
   "plugins.runScript": "运行脚本",
   "plugins.copyMCP": "复制 MCP 配置 JSON",
   "plugins.reload": "重新扫描插件",
-
   "cat.ai": "AI 智能创作",
   "cat.persona": "工作流模式",
-
   "action.cycleTheme": "切换外观主题 (深色 / 浅色 / 跟随系统)",
   "action.openTemplates": "快速模板与模式启动器…",
   "action.toggleBeforeAfter": "切换前后效果对比 (Before / After)",
-
   "persona.casual": "大众轻松",
   "persona.casual.desc": "一键 AI 魔法与极简界面，零门槛快速出片",
   "persona.designer": "专业设计",
@@ -283,16 +262,13 @@
   "persona.editor.desc": "PR/达芬奇 J/K/L 穿梭、节拍标记与 FCPXML",
   "persona.developer": "开发者",
   "persona.developer.desc": "实时 JSON 工程、JS REPL、Metal 热编译与 MCP",
-
   "keymap.lumaStandard": "LumaForge 默认",
   "keymap.photoshopFigma": "Photoshop / Figma 习惯",
   "keymap.premiereDaVinci": "Premiere / 达芬奇习惯",
   "keymap.vscodeDeveloper": "VS Code / 开发者习惯",
-
   "theme.dark": "深色",
   "theme.light": "浅色",
   "theme.system": "跟随系统",
-
   "preset.hd16x9": "16:9 全高清 (1920×1080)",
   "preset.uhd16x9": "16:9 4K 超清 (3840×2160)",
   "preset.vertical9x16": "9:16 竖屏短视频 (1080×1920)",
@@ -300,7 +276,6 @@
   "preset.square1x1": "1:1 方形图文 (1080×1080)",
   "preset.cinema21x9": "21:9 电影宽银幕 (2560×1080)",
   "preset.posterA4": "A4 印刷海报 (2480×3508)",
-
   "ai.copilot": "AI 创作助手",
   "ai.copilot.placeholder": "输入需求：如“9:16 竖屏”、“电影感调色”、“生成 Lo-Fi 配乐”、“去静音气口”…",
   "ai.copilot.send": "执行 AI",
@@ -316,11 +291,9 @@
   "ai.autoCaptions": "AI 语音转字幕",
   "ai.smartReframe": "AI 智能竖屏 9:16",
   "ai.magicBar": "AI 魔法工具",
-
   "view.beforeAfter": "对比原图",
   "view.before": "原图",
   "view.after": "调色后",
-
   "dev.console": "开发者控制台",
   "dev.json": "JSON 工程树",
   "dev.jsRepl": "JS 脚本控制台",
@@ -328,12 +301,10 @@
   "dev.mcp": "MCP 调试器",
   "dev.applyJson": "应用 JSON 修改",
   "dev.compileApply": "编译并应用到当前图层",
-
   "templates.title": "快速模板与创作模式",
   "templates.subtitle": "选择适合你的画幅比例、工作流模式与开箱模板",
-
   "action.showShortcuts": "快捷键速查表…",
-  "scope.histogram": "RGB 直方图",
+  "scope.histogram": "直方图",
   "scope.toneCurve": "色调曲线",
   "effectCat.blurSharpen": "模糊与锐化",
   "effectCat.lightStyle": "光效与风格",
@@ -354,7 +325,6 @@
   "video.rippleDelete": "波纹删除",
   "shortcuts.title": "快捷键速查表",
   "shortcuts.doubleClickReset": "提示：双击任意滑块标签即可重置为默认值。",
-
   "tool.brush": "画笔工具",
   "tool.eraser": "橡皮擦",
   "brush.size": "笔刷大小",
@@ -413,10 +383,25 @@
   "handoff.copyCSS": "复制 CSS",
   "export.svg": "SVG 矢量图 (.svg)",
   "export.multiScale": "UI 多倍图 (@1x/@2x/@3x)",
-  "scope.histogram": "直方图",
   "scope.waveform": "亮度示波器",
   "scope.parade": "RGB 分量图",
   "video.speedRamp": "变速曲线预设",
   "video.freezeFrame": "插入定格帧",
-  "ai.autoDuck": "人声闪避背景音乐 (Auto-Duck)"
+  "ai.autoDuck": "人声闪避背景音乐 (Auto-Duck)",
+  "view.rulers": "标尺与参考线",
+  "action.addGuideH": "添加水平参考线",
+  "action.addGuideV": "添加垂直参考线",
+  "action.clearGuides": "清除参考线",
+  "action.groupLayers": "图层编组",
+  "action.ungroupLayers": "取消编组",
+  "color.wheels": "三路色轮",
+  "color.lift": "暗部 Lift",
+  "color.gamma": "中间调 Gamma",
+  "color.gain": "高光 Gain",
+  "video.detachAudio": "分离音频",
+  "video.fadeIn": "淡入",
+  "video.fadeOut": "淡出",
+  "audio.metronome": "节拍器",
+  "piano.velocity": "力度",
+  "studio.contextBar": "工具选项"
 }

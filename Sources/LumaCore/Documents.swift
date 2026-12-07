@@ -311,6 +311,19 @@ public enum WorkingColorSpace: String, Codable, CaseIterable, Sendable {
     case displayP3
 }
 
+public struct CanvasGuide: Codable, Equatable, Hashable, Sendable, Identifiable {
+    public var id: UUID
+    public var isHorizontal: Bool
+    /// Canvas pixel coordinate in top-left origin (`0...height` for horizontal, `0...width` for vertical).
+    public var position: Double
+
+    public init(id: UUID = UUID(), isHorizontal: Bool, position: Double) {
+        self.id = id
+        self.isHorizontal = isHorizontal
+        self.position = position
+    }
+}
+
 public struct ImageDocument: Codable, Equatable, Hashable, Sendable, Identifiable {
     public var id: UUID
     public var name: String
@@ -319,6 +332,7 @@ public struct ImageDocument: Codable, Equatable, Hashable, Sendable, Identifiabl
     public var colorSpace: WorkingColorSpace
     public var backgroundColor: ColorRGBA
     public var layers: [ImageLayer]
+    public var guides: [CanvasGuide]
 
     public init(
         id: UUID = UUID(),
@@ -327,7 +341,8 @@ public struct ImageDocument: Codable, Equatable, Hashable, Sendable, Identifiabl
         height: Int = 1080,
         colorSpace: WorkingColorSpace = .displayP3,
         backgroundColor: ColorRGBA = .slateDark,
-        layers: [ImageLayer] = []
+        layers: [ImageLayer] = [],
+        guides: [CanvasGuide] = []
     ) {
         self.id = id
         self.name = name
@@ -336,6 +351,19 @@ public struct ImageDocument: Codable, Equatable, Hashable, Sendable, Identifiabl
         self.colorSpace = colorSpace
         self.backgroundColor = backgroundColor
         self.layers = layers
+        self.guides = guides
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        width = try c.decode(Int.self, forKey: .width)
+        height = try c.decode(Int.self, forKey: .height)
+        colorSpace = try c.decodeIfPresent(WorkingColorSpace.self, forKey: .colorSpace) ?? .displayP3
+        backgroundColor = try c.decodeIfPresent(ColorRGBA.self, forKey: .backgroundColor) ?? .slateDark
+        layers = try c.decodeIfPresent([ImageLayer].self, forKey: .layers) ?? []
+        guides = try c.decodeIfPresent([CanvasGuide].self, forKey: .guides) ?? []
     }
 }
 
@@ -552,6 +580,8 @@ public struct VideoClip: Codable, Equatable, Hashable, Sendable, Identifiable {
     public var audioGainDB: Double
     public var keyframes: ClipKeyframes
     public var speedRamp: [Keyframe<Double>]
+    public var fadeIn: Double
+    public var fadeOut: Double
 
     public init(
         id: UUID = UUID(),
@@ -571,7 +601,9 @@ public struct VideoClip: Codable, Equatable, Hashable, Sendable, Identifiable {
         transitionOut: TransitionSpec? = nil,
         audioGainDB: Double = 0,
         keyframes: ClipKeyframes = .empty,
-        speedRamp: [Keyframe<Double>] = []
+        speedRamp: [Keyframe<Double>] = [],
+        fadeIn: Double = 0,
+        fadeOut: Double = 0
     ) {
         self.id = id
         self.name = name
@@ -591,6 +623,8 @@ public struct VideoClip: Codable, Equatable, Hashable, Sendable, Identifiable {
         self.audioGainDB = audioGainDB
         self.keyframes = keyframes
         self.speedRamp = speedRamp
+        self.fadeIn = fadeIn
+        self.fadeOut = fadeOut
     }
 
     public init(from decoder: Decoder) throws {
@@ -613,6 +647,8 @@ public struct VideoClip: Codable, Equatable, Hashable, Sendable, Identifiable {
         audioGainDB = try c.decodeIfPresent(Double.self, forKey: .audioGainDB) ?? 0
         keyframes = try c.decodeIfPresent(ClipKeyframes.self, forKey: .keyframes) ?? .empty
         speedRamp = try c.decodeIfPresent([Keyframe<Double>].self, forKey: .speedRamp) ?? []
+        fadeIn = try c.decodeIfPresent(Double.self, forKey: .fadeIn) ?? 0
+        fadeOut = try c.decodeIfPresent(Double.self, forKey: .fadeOut) ?? 0
     }
 }
 

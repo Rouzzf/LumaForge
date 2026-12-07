@@ -3,7 +3,6 @@
   "studio.image": "Image",
   "studio.audio": "Audio",
   "studio.video": "Video",
-
   "menu.file": "File",
   "menu.newProject": "New Starter Project",
   "menu.openProject": "Open .luma Project…",
@@ -16,7 +15,6 @@
   "menu.commandPalette": "Command Palette…",
   "menu.language": "Language",
   "menu.plugins": "Plugins & MCP…",
-
   "cat.studio": "Studio",
   "cat.edit": "Edit",
   "cat.file": "File",
@@ -25,7 +23,6 @@
   "cat.video": "Video Studio",
   "cat.crossModal": "Cross-Modal",
   "cat.app": "Application",
-
   "action.switchImage": "Switch to Image Studio",
   "action.switchAudio": "Switch to Audio Studio",
   "action.switchVideo": "Switch to Video Studio",
@@ -49,7 +46,6 @@
   "action.extractAudioToAudioStudio": "Extract Audio to Audio Studio",
   "action.toggleLanguage": "Switch Language (EN / 中文)",
   "action.openPlugins": "Open Plugin & MCP Manager",
-
   "common.add": "Add",
   "common.delete": "Delete",
   "common.duplicate": "Duplicate",
@@ -73,7 +69,6 @@
   "common.bpm": "BPM",
   "common.zoom": "Zoom",
   "common.fit": "Fit",
-
   "layer.kind.raster": "Image Layer",
   "layer.kind.rawImage": "RAW Photo",
   "layer.kind.shape": "Shape",
@@ -82,7 +77,6 @@
   "layer.kind.adjustment": "Adjustment",
   "layer.kind.group": "Group",
   "layer.kind.nestedComp": "Nested Comp",
-
   "blend.normal": "Normal",
   "blend.dissolve": "Dissolve",
   "blend.darken": "Darken",
@@ -110,7 +104,6 @@
   "blend.saturation": "Saturation",
   "blend.color": "Color",
   "blend.luminosity": "Luminosity",
-
   "mask.none": "No Mask",
   "mask.rectangle": "Rectangle Mask",
   "mask.ellipse": "Ellipse Mask",
@@ -119,7 +112,6 @@
   "mask.brush": "Brush Mask",
   "mask.inverted": "Invert Mask",
   "mask.feather": "Feather",
-
   "color.section": "Color Grading",
   "color.exposure": "Exposure",
   "color.contrast": "Contrast",
@@ -133,7 +125,6 @@
   "color.lut": "3D LUT (.cube)",
   "color.importLUT": "Load .cube LUT…",
   "color.lutIntensity": "LUT Intensity",
-
   "raw.section": "RAW Develop",
   "raw.exposureEV": "RAW Exposure (EV)",
   "raw.temperature": "White Balance (K)",
@@ -143,7 +134,6 @@
   "raw.lumaNoise": "Luma Noise Reduction",
   "raw.colorNoise": "Color Noise Reduction",
   "raw.sharpness": "RAW Sharpness",
-
   "transform.section": "Transform & 2.5D / 3D",
   "transform.posX": "Position X",
   "transform.posY": "Position Y",
@@ -154,14 +144,12 @@
   "transform.rotZ": "Rotate Z",
   "transform.opacity": "Opacity",
   "transform.blendMode": "Blend Mode",
-
   "model3d.section": "3D Object",
   "model3d.primitive": "Geometry",
   "model3d.metalness": "Metalness",
   "model3d.roughness": "Roughness",
   "model3d.light": "Light Intensity",
   "model3d.spin": "Auto Spin (°/s)",
-
   "effect.gaussianBlur": "Gaussian Blur",
   "effect.motionBlur": "Motion Blur",
   "effect.radialBlur": "Radial Zoom Blur",
@@ -192,7 +180,6 @@
   "effect.strokeOutline": "Stroke Outline",
   "effect.colorOverlay": "Color Overlay",
   "effect.gradientOverlay": "Gradient Overlay",
-
   "transition.crossDissolve": "Cross Dissolve",
   "transition.flashBlack": "Dip to Black",
   "transition.flashWhite": "Dip to White",
@@ -208,7 +195,6 @@
   "transition.blinds": "Blinds",
   "transition.linearWipe": "Linear Wipe",
   "transition.circleIris": "Circle Iris",
-
   "audio.trackKind.audio": "Audio Track",
   "audio.trackKind.midi": "MIDI Instrument",
   "audio.trackKind.bus": "Mix Bus",
@@ -225,7 +211,6 @@
   "daw.preset.synthPad": "Warm Synth Pad",
   "daw.preset.bass": "Sub Synth Bass",
   "daw.preset.drumKit": "Studio Drum Kit",
-
   "audioFx.eq10": "10-Band Parametric EQ",
   "audioFx.compressor": "Dynamic Compressor",
   "audioFx.noiseGate": "Noise Gate",
@@ -238,7 +223,6 @@
   "audioFx.chorus": "Chorus / Flanger",
   "audioFx.distortion": "Warm Distortion / Lo-Fi",
   "audioFx.loudnessNorm": "LUFS Loudness Normalizer",
-
   "video.trackKind.video": "Video",
   "video.trackKind.audio": "Audio",
   "video.trackKind.midi": "MIDI",
@@ -251,14 +235,12 @@
   "video.speed": "Speed",
   "video.transitionIn": "Transition In",
   "video.transitionOut": "Transition Out",
-
   "export.title": "Export Media",
   "export.format": "Format",
   "export.quality": "Quality",
   "export.preset": "Platform Preset",
   "export.running": "Exporting…",
   "export.success": "Exported successfully",
-
   "plugins.title": "Plugins, Shaders & MCP",
   "plugins.shaders": "Metal Shader Plugins",
   "plugins.scripts": "JavaScript Automation",
@@ -267,14 +249,11 @@
   "plugins.runScript": "Run Script",
   "plugins.copyMCP": "Copy MCP Config JSON",
   "plugins.reload": "Reload Plugins",
-
   "cat.ai": "AI Studio",
   "cat.persona": "Workspace Mode",
-
   "action.cycleTheme": "Cycle Appearance (Dark / Light / System)",
   "action.openTemplates": "Quick Templates & Modes…",
   "action.toggleBeforeAfter": "Toggle Before / After Compare",
-
   "persona.casual": "Easy Mode",
   "persona.casual.desc": "One-click AI magic & uncluttered canvas",
   "persona.designer": "Pro Design",
@@ -283,16 +262,13 @@
   "persona.editor.desc": "Premiere/DaVinci J/K/L shuttle, markers & FCPXML",
   "persona.developer": "Developer",
   "persona.developer.desc": "Live JSON Manifest, JS REPL, Metal & MCP",
-
   "keymap.lumaStandard": "LumaForge Default",
   "keymap.photoshopFigma": "Photoshop / Figma",
   "keymap.premiereDaVinci": "Premiere / DaVinci",
   "keymap.vscodeDeveloper": "VS Code / Developer",
-
   "theme.dark": "Dark",
   "theme.light": "Light",
   "theme.system": "System",
-
   "preset.hd16x9": "16:9 Full HD (1920×1080)",
   "preset.uhd16x9": "16:9 4K UHD (3840×2160)",
   "preset.vertical9x16": "9:16 Vertical Short (1080×1920)",
@@ -300,7 +276,6 @@
   "preset.square1x1": "1:1 Square Post (1080×1080)",
   "preset.cinema21x9": "21:9 Anamorphic (2560×1080)",
   "preset.posterA4": "A4 Print Poster (2480×3508)",
-
   "ai.copilot": "AI Copilot",
   "ai.copilot.placeholder": "Ask AI to edit, grade, cut silence, compose BGM, or reframe…",
   "ai.copilot.send": "Run AI",
@@ -316,11 +291,9 @@
   "ai.autoCaptions": "AI Auto Captions",
   "ai.smartReframe": "AI Smart Reframe 9:16",
   "ai.magicBar": "Magic AI",
-
   "view.beforeAfter": "Before / After",
   "view.before": "Original",
   "view.after": "Edited",
-
   "dev.console": "Developer Console",
   "dev.json": "JSON Manifest",
   "dev.jsRepl": "JS REPL",
@@ -328,12 +301,10 @@
   "dev.mcp": "MCP Tester",
   "dev.applyJson": "Apply Manifest",
   "dev.compileApply": "Compile & Apply to Layer",
-
   "templates.title": "Quick Templates & Modes",
   "templates.subtitle": "Start fast with a tailored layout, aspect ratio, and starter kit",
-
   "action.showShortcuts": "Keyboard Shortcuts…",
-  "scope.histogram": "RGB Histogram",
+  "scope.histogram": "Histogram",
   "scope.toneCurve": "Tone Curve",
   "effectCat.blurSharpen": "Blur & Sharpen",
   "effectCat.lightStyle": "Light & Style",
@@ -354,7 +325,6 @@
   "video.rippleDelete": "Ripple Delete",
   "shortcuts.title": "Keyboard Shortcuts",
   "shortcuts.doubleClickReset": "Tip: Double-click any slider label to reset to default.",
-
   "tool.brush": "Paint Brush",
   "tool.eraser": "Eraser",
   "brush.size": "Size",
@@ -413,10 +383,25 @@
   "handoff.copyCSS": "Copy CSS",
   "export.svg": "SVG Vector (.svg)",
   "export.multiScale": "UI Slices (@1x / @2x / @3x)",
-  "scope.histogram": "Histogram",
   "scope.waveform": "Waveform",
   "scope.parade": "RGB Parade",
   "video.speedRamp": "Speed Ramp",
   "video.freezeFrame": "Freeze Frame",
-  "ai.autoDuck": "Auto-Duck Music Under Voice"
+  "ai.autoDuck": "Auto-Duck Music Under Voice",
+  "view.rulers": "Rulers & Guides",
+  "action.addGuideH": "Add Horizontal Guide",
+  "action.addGuideV": "Add Vertical Guide",
+  "action.clearGuides": "Clear Guides",
+  "action.groupLayers": "Group Layers",
+  "action.ungroupLayers": "Ungroup Layers",
+  "color.wheels": "3-Way Color Wheels",
+  "color.lift": "Lift",
+  "color.gamma": "Gamma",
+  "color.gain": "Gain",
+  "video.detachAudio": "Detach Audio",
+  "video.fadeIn": "Fade In",
+  "video.fadeOut": "Fade Out",
+  "audio.metronome": "Metronome",
+  "piano.velocity": "Velocity",
+  "studio.contextBar": "Tool Options"
 }

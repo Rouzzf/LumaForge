@@ -387,6 +387,46 @@ public enum ImageMath {
             }
         }
     }
+
+    /// Wraps selected unlocked layers into a `.group` layer preserving their original z-order.
+    @discardableResult
+    public static func groupLayers(
+        ids: Set<UUID>,
+        groupName: String = "Group",
+        in document: inout ImageDocument
+    ) -> UUID? {
+        let matchedIndices = document.layers.indices.filter { idx in
+            let l = document.layers[idx]
+            return ids.contains(l.id) && !l.isLocked
+        }
+        guard let insertAt = matchedIndices.first else { return nil }
+        let children = matchedIndices.map { document.layers[$0] }
+        let matchedSet = Set(matchedIndices)
+        document.layers = document.layers.enumerated().compactMap { matchedSet.contains($0.offset) ? nil : $0.element }
+        let group = ImageLayer(name: groupName, kind: .group, children: children)
+        let boundedIdx = min(insertAt, document.layers.count)
+        document.layers.insert(group, at: boundedIdx)
+        return group.id
+    }
+
+    /// Ungroups a `.group` layer back into top-level layers while propagating group offset and opacity.
+    @discardableResult
+    public static func ungroupLayer(id groupID: UUID, in document: inout ImageDocument) -> [UUID] {
+        guard let idx = document.layers.firstIndex(where: { $0.id == groupID }),
+              document.layers[idx].kind == .group else {
+            return []
+        }
+        let group = document.layers.remove(at: idx)
+        let restored: [ImageLayer] = group.children.map { child in
+            var copy = child
+            copy.transform.x += group.transform.x
+            copy.transform.y += group.transform.y
+            copy.opacity = max(0, min(1, copy.opacity * group.opacity))
+            return copy
+        }
+        document.layers.insert(contentsOf: restored, at: idx)
+        return restored.map(\.id)
+    }
 }
 
 public enum DesignHandoffGenerator {

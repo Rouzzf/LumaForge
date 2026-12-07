@@ -487,7 +487,7 @@ public final class RenderEngine: @unchecked Sendable {
         case .group:
             var groupImg = CIImage.empty()
             for child in layer.children where child.isVisible {
-                if let childImg = renderLayerContent(
+                if var childImg = renderLayerContent(
                     child,
                     canvasExtent: canvasExtent,
                     project: project,
@@ -495,8 +495,26 @@ public final class RenderEngine: @unchecked Sendable {
                     time: time,
                     visitedDocIDs: visitedDocIDs
                 ) {
-                    let transformed = applyTransform(child.transform, to: childImg, canvasExtent: canvasExtent)
-                    groupImg = compositeLayer(transformed, over: groupImg, blendMode: child.blendMode, extent: canvasExtent)
+                    if !child.paintStrokes.isEmpty {
+                        childImg = applyPaintStrokes(child.paintStrokes, onto: childImg, canvasExtent: canvasExtent, layer: child)
+                    }
+                    if !child.colorAdjustments.isNeutral {
+                        childImg = applyColorAdjustments(child.colorAdjustments, to: childImg, project: project, packageURL: packageURL)
+                    }
+                    for effect in child.effects where effect.isEnabled {
+                        childImg = applyEffect(effect, to: childImg, canvasExtent: canvasExtent, time: time)
+                    }
+                    childImg = applyTransform(child.transform, to: childImg, canvasExtent: canvasExtent)
+                    if child.mask.kind != .none {
+                        childImg = applyMask(child.mask, to: childImg, canvasExtent: canvasExtent)
+                    }
+                    if child.opacity < 0.999 {
+                        let alpha = max(0, min(1, child.opacity))
+                        childImg = childImg.applyingFilter("CIColorMatrix", parameters: [
+                            "inputAVector": CIVector(x: 0, y: 0, z: 0, w: alpha)
+                        ])
+                    }
+                    groupImg = compositeLayer(childImg, over: groupImg, blendMode: child.blendMode, extent: canvasExtent)
                 }
             }
             return groupImg
@@ -957,6 +975,42 @@ public final class RenderEngine: @unchecked Sendable {
                 f.point4 = CGPoint(x: sorted.last!.x, y: sorted.last!.y)
                 img = f.outputImage ?? img
             }
+        }
+
+        // 3-Way Color Wheels: Lift (Shadows) & Gain (Highlights) via CIColorMatrix, Gamma (Midtones) via CIColorPolynomial
+        let lift = adj.colorBalanceShadowTint
+        let gamma = adj.colorBalanceMidtoneTint
+        let gain = adj.colorBalanceHighlightTint
+
+        if lift.a > 0.005 || gain.a > 0.005 {
+            let lr = (lift.r - 0.5) * lift.a * 0.45
+            let lg = (lift.g - 0.5) * lift.a * 0.45
+            let lb = (lift.b - 0.5) * lift.a * 0.45
+
+            let gr = 1.0 + (gain.r - 0.5) * gain.a * 0.85
+            let gg = 1.0 + (gain.g - 0.5) * gain.a * 0.85
+            let gb = 1.0 + (gain.b - 0.5) * gain.a * 0.85
+
+            img = img.applyingFilter("CIColorMatrix", parameters: [
+                "inputRVector": CIVector(x: gr, y: 0, z: 0, w: 0),
+                "inputGVector": CIVector(x: 0, y: gg, z: 0, w: 0),
+                "inputBVector": CIVector(x: 0, y: 0, z: gb, w: 0),
+                "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1),
+                "inputBiasVector": CIVector(x: lr, y: lg, z: lb, w: 0)
+            ])
+        }
+
+        if gamma.a > 0.005 {
+            func midCoeffs(_ ch: Double) -> CIVector {
+                let d = (ch - 0.5) * gamma.a * 0.9
+                return CIVector(x: 0, y: 1.0 + d, z: -d, w: 0)
+            }
+            img = img.applyingFilter("CIColorPolynomial", parameters: [
+                "inputRedCoefficients": midCoeffs(gamma.r),
+                "inputGreenCoefficients": midCoeffs(gamma.g),
+                "inputBlueCoefficients": midCoeffs(gamma.b),
+                "inputAlphaCoefficients": CIVector(x: 0, y: 1, z: 0, w: 0)
+            ])
         }
 
         if let lutID = adj.lutAssetID, let lut = loadLUT(assetID: lutID, project: project, packageURL: packageURL) {

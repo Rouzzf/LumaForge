@@ -68,6 +68,7 @@ public final class StudioViewModel {
     public var canvasZoom: Double = 1.0
     public var canvasPan: CGSize = .zero
     public var showCanvasGrid: Bool = false
+    public var showRulers: Bool = true
     public var showCheckerboard: Bool = true
     public var beforeAfterSplitRatio: Double = 0.5
     public var snapGuideX: Bool = false
@@ -1196,6 +1197,11 @@ public final class StudioViewModel {
             }
         case "video.toggleSnap": isSnappingEnabled.toggle()
         case "video.addMarker": addMarkerAtPlayhead()
+        case "view.toggleRulers": showRulers.toggle()
+        case "layer.group": groupSelectedLayers()
+        case "layer.ungroup": ungroupSelectedLayer()
+        case "video.detachAudio": detachAudioFromSelectedVideoClip()
+        case "audio.toggleMetronome": toggleAudioMetronome()
         default: break
         }
     }
@@ -1226,9 +1232,42 @@ public final class StudioViewModel {
 
             var nx = proj.imageDocuments[docIdx].layers[lIdx].transform.x + deltaCanvas.width
             var ny = proj.imageDocuments[docIdx].layers[lIdx].transform.y - deltaCanvas.height
+            let docW = Double(max(1, proj.imageDocuments[docIdx].width))
+            let docH = Double(max(1, proj.imageDocuments[docIdx].height))
             let snapThresh = 10.0
-            if abs(nx) < snapThresh { nx = 0; snapGuideX = true } else { snapGuideX = false }
-            if abs(ny) < snapThresh { ny = 0; snapGuideY = true } else { snapGuideY = false }
+
+            var snappedX = false
+            var snappedY = false
+            if abs(nx) < snapThresh {
+                nx = 0
+                snappedX = true
+            } else if showRulers {
+                let cx = docW * 0.5 + nx
+                for guide in proj.imageDocuments[docIdx].guides where !guide.isHorizontal {
+                    if abs(cx - guide.position) < snapThresh {
+                        nx = guide.position - docW * 0.5
+                        snappedX = true
+                        break
+                    }
+                }
+            }
+
+            if abs(ny) < snapThresh {
+                ny = 0
+                snappedY = true
+            } else if showRulers {
+                let cyTopLeft = docH * 0.5 - ny
+                for guide in proj.imageDocuments[docIdx].guides where guide.isHorizontal {
+                    if abs(cyTopLeft - guide.position) < snapThresh {
+                        ny = docH * 0.5 - guide.position
+                        snappedY = true
+                        break
+                    }
+                }
+            }
+
+            snapGuideX = snappedX
+            snapGuideY = snappedY
             proj.imageDocuments[docIdx].layers[lIdx].transform.x = nx
             proj.imageDocuments[docIdx].layers[lIdx].transform.y = ny
         }
@@ -1696,6 +1735,136 @@ public final class StudioViewModel {
             let docIdx = proj.imageDocuments.firstIndex(where: { $0.id == proj.activeImageDocID }) ?? 0
             guard docIdx < proj.imageDocuments.count else { return }
             ImageMath.alignLayers(ids: ids, alignment: alignment, in: &proj.imageDocuments[docIdx])
+        }
+    }
+
+    // MARK: - Rulers, Guides, Layer Grouping, Detach Audio & DAW Polish (v1.1.0)
+
+    public func addCanvasGuide(horizontal: Bool, position: Double? = nil) {
+        guard let doc = activeImageDocument else { return }
+        let pos = position ?? (horizontal ? Double(doc.height) * 0.5 : Double(doc.width) * 0.5)
+        let clamped = max(0, min(horizontal ? Double(doc.height) : Double(doc.width), pos))
+        let guide = CanvasGuide(isHorizontal: horizontal, position: clamped)
+        showRulers = true
+        mutateProject(actionKey: horizontal ? "action.addGuideH" : "action.addGuideV") { proj in
+            let docIdx = proj.imageDocuments.firstIndex(where: { $0.id == proj.activeImageDocID }) ?? 0
+            guard docIdx < proj.imageDocuments.count else { return }
+            proj.imageDocuments[docIdx].guides.append(guide)
+        }
+    }
+
+    public func updateCanvasGuide(id: UUID, position: Double) {
+        mutateWithoutRecording { proj in
+            let docIdx = proj.imageDocuments.firstIndex(where: { $0.id == proj.activeImageDocID }) ?? 0
+            guard docIdx < proj.imageDocuments.count,
+                  let gIdx = proj.imageDocuments[docIdx].guides.firstIndex(where: { $0.id == id }) else { return }
+            let isH = proj.imageDocuments[docIdx].guides[gIdx].isHorizontal
+            let limit = Double(isH ? proj.imageDocuments[docIdx].height : proj.imageDocuments[docIdx].width)
+            proj.imageDocuments[docIdx].guides[gIdx].position = max(0, min(limit, position))
+        }
+    }
+
+    public func removeCanvasGuide(id: UUID) {
+        mutateProject(actionKey: "action.clearGuides") { proj in
+            let docIdx = proj.imageDocuments.firstIndex(where: { $0.id == proj.activeImageDocID }) ?? 0
+            guard docIdx < proj.imageDocuments.count else { return }
+            proj.imageDocuments[docIdx].guides.removeAll { $0.id == id }
+        }
+    }
+
+    public func clearCanvasGuides() {
+        mutateProject(actionKey: "action.clearGuides") { proj in
+            let docIdx = proj.imageDocuments.firstIndex(where: { $0.id == proj.activeImageDocID }) ?? 0
+            guard docIdx < proj.imageDocuments.count else { return }
+            proj.imageDocuments[docIdx].guides.removeAll()
+        }
+    }
+
+    public func groupSelectedLayers() {
+        var ids = selectedLayerIDs
+        if ids.isEmpty, let primary = selectedLayerID {
+            ids.insert(primary)
+        }
+        guard !ids.isEmpty else { return }
+        var createdGroupID: UUID?
+        mutateProject(actionKey: "action.groupLayers") { proj in
+            let docIdx = proj.imageDocuments.firstIndex(where: { $0.id == proj.activeImageDocID }) ?? 0
+            guard docIdx < proj.imageDocuments.count else { return }
+            createdGroupID = ImageMath.groupLayers(ids: ids, groupName: l10n.t("layer.kind.group"), in: &proj.imageDocuments[docIdx])
+        }
+        if let createdGroupID {
+            selectedLayerID = createdGroupID
+            selectedLayerIDs = [createdGroupID]
+        }
+    }
+
+    public func ungroupSelectedLayer() {
+        guard let targetID = selectedLayerID, selectedLayer?.kind == .group else { return }
+        var restoredIDs: [UUID] = []
+        mutateProject(actionKey: "action.ungroupLayers") { proj in
+            let docIdx = proj.imageDocuments.firstIndex(where: { $0.id == proj.activeImageDocID }) ?? 0
+            guard docIdx < proj.imageDocuments.count else { return }
+            restoredIDs = ImageMath.ungroupLayer(id: targetID, in: &proj.imageDocuments[docIdx])
+        }
+        if !restoredIDs.isEmpty {
+            selectedLayerID = restoredIDs.last
+            selectedLayerIDs = Set(restoredIDs)
+        }
+    }
+
+    public func detachAudioFromSelectedVideoClip() {
+        guard let clip = selectedVideoClip,
+              case .videoAsset(let assetID) = clip.sourceKind else {
+            return
+        }
+        let audioClip = VideoClip(
+            name: "\(clip.name) (Audio)",
+            sourceKind: .audioAsset(assetID),
+            startTime: clip.startTime,
+            duration: clip.duration,
+            trimIn: clip.trimIn,
+            speed: clip.speed,
+            isReversed: clip.isReversed,
+            audioGainDB: clip.audioGainDB
+        )
+        mutateProject(actionKey: "video.detachAudio") { proj in
+            let docIdx = proj.videoDocuments.firstIndex(where: { $0.id == proj.activeVideoDocID }) ?? 0
+            guard docIdx < proj.videoDocuments.count else { return }
+            // Mute the source video clip's embedded audio so audio isn't doubled
+            for tIdx in proj.videoDocuments[docIdx].tracks.indices {
+                if let cIdx = proj.videoDocuments[docIdx].tracks[tIdx].clips.firstIndex(where: { $0.id == clip.id }) {
+                    proj.videoDocuments[docIdx].tracks[tIdx].clips[cIdx].audioGainDB = -60
+                }
+            }
+            if let aIdx = proj.videoDocuments[docIdx].tracks.firstIndex(where: { $0.kind == .audio && !$0.isLocked }) {
+                proj.videoDocuments[docIdx].tracks[aIdx].clips.append(audioClip)
+            } else {
+                proj.videoDocuments[docIdx].tracks.append(TimelineTrack(name: "A1", kind: .audio, clips: [audioClip]))
+            }
+        }
+        selectedVideoClipID = audioClip.id
+        selectedVideoClipIDs = [audioClip.id]
+        statusMessage = "\(l10n.t("video.detachAudio")): \(audioClip.name)"
+    }
+
+    public func toggleAudioMetronome() {
+        mutateProject(actionKey: "audio.metronome") { proj in
+            let idx = proj.audioDocuments.firstIndex(where: { $0.id == proj.activeAudioDocID }) ?? 0
+            guard idx < proj.audioDocuments.count else { return }
+            proj.audioDocuments[idx].metronomeEnabled.toggle()
+        }
+    }
+
+    public func setMIDINoteVelocity(trackID: UUID, noteID: UUID, velocity: Int) {
+        let clamped = max(1, min(127, velocity))
+        mutateWithoutRecording { proj in
+            let dIdx = proj.audioDocuments.firstIndex(where: { $0.id == proj.activeAudioDocID }) ?? 0
+            guard dIdx < proj.audioDocuments.count,
+                  let tIdx = proj.audioDocuments[dIdx].tracks.firstIndex(where: { $0.id == trackID }),
+                  let nIdx = proj.audioDocuments[dIdx].tracks[tIdx].midiNotes.firstIndex(where: { $0.id == noteID }) else {
+                return
+            }
+            proj.audioDocuments[dIdx].tracks[tIdx].midiNotes[nIdx].velocity = clamped
         }
     }
 
@@ -2279,7 +2448,7 @@ public final class StudioViewModel {
             return
         }
         let fileURL = ProjectPackageStore().resolveAssetURL(audioAsset, in: pkg)
-        let locale = l10n.currentLanguage == .zhHans ? "zh-CN" : "en-US"
+        let locale = l10n.currentLanguage.speechLocaleIdentifier
         Task {
             do {
                 let cues = try await SpeechCaptionEngine.transcribe(audioURL: fileURL, localeIdentifier: locale)

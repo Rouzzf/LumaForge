@@ -4,6 +4,14 @@ import Observation
 public enum AppLanguage: String, Codable, CaseIterable, Sendable, Identifiable {
     case en = "en"
     case zhHans = "zh-Hans"
+    case zhHant = "zh-Hant"
+    case ja = "ja"
+    case ko = "ko"
+    case es = "es"
+    case fr = "fr"
+    case de = "de"
+    case ptBR = "pt-BR"
+    case ru = "ru"
 
     public var id: String { rawValue }
 
@@ -11,14 +19,66 @@ public enum AppLanguage: String, Codable, CaseIterable, Sendable, Identifiable {
         switch self {
         case .en: return "English"
         case .zhHans: return "简体中文"
+        case .zhHant: return "繁體中文"
+        case .ja: return "日本語"
+        case .ko: return "한국어"
+        case .es: return "Español"
+        case .fr: return "Français"
+        case .de: return "Deutsch"
+        case .ptBR: return "Português (Brasil)"
+        case .ru: return "Русский"
         }
     }
 
     public var shortCode: String {
         switch self {
         case .en: return "EN"
-        case .zhHans: return "中文"
+        case .zhHans: return "简中"
+        case .zhHant: return "繁中"
+        case .ja: return "JA"
+        case .ko: return "KO"
+        case .es: return "ES"
+        case .fr: return "FR"
+        case .de: return "DE"
+        case .ptBR: return "PT"
+        case .ru: return "RU"
         }
+    }
+
+    public var speechLocaleIdentifier: String {
+        switch self {
+        case .en: return "en-US"
+        case .zhHans: return "zh-CN"
+        case .zhHant: return "zh-TW"
+        case .ja: return "ja-JP"
+        case .ko: return "ko-KR"
+        case .es: return "es-ES"
+        case .fr: return "fr-FR"
+        case .de: return "de-DE"
+        case .ptBR: return "pt-BR"
+        case .ru: return "ru-RU"
+        }
+    }
+
+    public static func detectSystemLanguage(preferredLanguages: [String] = Locale.preferredLanguages) -> AppLanguage {
+        for raw in preferredLanguages {
+            let tag = raw.lowercased()
+            if tag.hasPrefix("zh-hant") || tag.hasPrefix("zh-tw") || tag.hasPrefix("zh-hk") || tag.hasPrefix("zh-mo") {
+                return .zhHant
+            }
+            if tag.hasPrefix("zh") {
+                return .zhHans
+            }
+            if tag.hasPrefix("ja") { return .ja }
+            if tag.hasPrefix("ko") { return .ko }
+            if tag.hasPrefix("es") { return .es }
+            if tag.hasPrefix("fr") { return .fr }
+            if tag.hasPrefix("de") { return .de }
+            if tag.hasPrefix("pt") { return .ptBR }
+            if tag.hasPrefix("ru") { return .ru }
+            if tag.hasPrefix("en") { return .en }
+        }
+        return .en
     }
 }
 
@@ -26,10 +86,11 @@ public enum AppLanguage: String, Codable, CaseIterable, Sendable, Identifiable {
 @MainActor
 public final class LocalizationManager {
     public static let shared = LocalizationManager()
+    private static let storageKey = "LumaForge.Language"
 
     public var currentLanguage: AppLanguage {
         didSet {
-            UserDefaults.standard.set(currentLanguage.rawValue, forKey: "LumaForge.Language")
+            UserDefaults.standard.set(currentLanguage.rawValue, forKey: Self.storageKey)
         }
     }
 
@@ -39,12 +100,11 @@ public final class LocalizationManager {
     public init(initialLanguage: AppLanguage? = nil) {
         if let initialLanguage {
             self.currentLanguage = initialLanguage
-        } else if let saved = UserDefaults.standard.string(forKey: "LumaForge.Language"),
+        } else if let saved = UserDefaults.standard.string(forKey: Self.storageKey),
                   let parsed = AppLanguage(rawValue: saved) {
             self.currentLanguage = parsed
         } else {
-            let preferred = Locale.preferredLanguages.first ?? "en"
-            self.currentLanguage = preferred.hasPrefix("zh") ? .zhHans : .en
+            self.currentLanguage = AppLanguage.detectSystemLanguage()
         }
         loadBuiltInTables()
     }
@@ -95,7 +155,16 @@ public final class LocalizationManager {
         return key
     }
 
+    public func setLanguage(_ language: AppLanguage) {
+        currentLanguage = language
+    }
+
     public func toggleLanguage() {
-        currentLanguage = (currentLanguage == .en) ? .zhHans : .en
+        let all = AppLanguage.allCases
+        guard let idx = all.firstIndex(of: currentLanguage) else {
+            currentLanguage = .en
+            return
+        }
+        currentLanguage = all[(idx + 1) % all.count]
     }
 }

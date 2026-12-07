@@ -103,6 +103,11 @@ public enum AudioOfflineMixer {
             )
         }
 
+        // Metronome click synthesis
+        if document.metronomeEnabled {
+            mixMetronome(bpm: document.bpm, startTime: 0, sampleRate: sampleRate, into: &masterL, masterR: &masterR)
+        }
+
         // Master soft limiter
         for i in 0..<totalFrames {
             masterL[i] = tanh(masterL[i])
@@ -195,11 +200,50 @@ public enum AudioOfflineMixer {
             )
         }
 
+        if document.metronomeEnabled {
+            mixMetronome(bpm: document.bpm, startTime: startTime, sampleRate: sampleRate, into: &masterL, masterR: &masterR)
+        }
+
         for i in 0..<totalFrames {
             masterL[i] = tanh(masterL[i])
             masterR[i] = tanh(masterR[i])
         }
         return (masterL, masterR, sampleRate)
+    }
+
+    private static func mixMetronome(
+        bpm: Double,
+        startTime: Double,
+        sampleRate: Double,
+        into masterL: inout [Float],
+        masterR: inout [Float]
+    ) {
+        let totalFrames = masterL.count
+        guard totalFrames > 0 else { return }
+        let secPerBeat = 60.0 / max(20.0, bpm)
+        let windowEnd = startTime + Double(totalFrames) / sampleRate
+        let firstBeat = max(0, Int(floor((startTime - 0.05) / secPerBeat)))
+        let lastBeat = max(firstBeat, Int(ceil(windowEnd / secPerBeat)))
+        let clickDuration = 0.035
+        let clickFrames = Int(clickDuration * sampleRate)
+
+        for beatIdx in firstBeat...lastBeat {
+            let beatTime = Double(beatIdx) * secPerBeat
+            let isDownbeat = (beatIdx % 4 == 0)
+            let freq = isDownbeat ? 1320.0 : 880.0
+            let amp: Float = isDownbeat ? 0.38 : 0.24
+            let beatStartFrame = Int(((beatTime - startTime) * sampleRate).rounded())
+
+            for f in 0..<clickFrames {
+                let dst = beatStartFrame + f
+                guard dst >= 0 && dst < totalFrames else { continue }
+                let t = Double(f) / sampleRate
+                let env = Float(exp(-t * 85.0))
+                let sample = Float(sin(2.0 * .pi * freq * t)) * env * amp
+                masterL[dst] += sample
+                masterR[dst] += sample
+            }
+        }
     }
 
     private static func mixTrackWithVolumeAutomation(

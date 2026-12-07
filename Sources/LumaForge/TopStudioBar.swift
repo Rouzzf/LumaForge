@@ -201,10 +201,20 @@ struct TopStudioBar: View {
 
                 // Overflow Workspace Menu (Theme, Language, Dev Console, Plugins, Shortcuts)
                 Menu {
-                    Button {
-                        vm.l10n.toggleLanguage()
+                    Menu {
+                        ForEach(AppLanguage.allCases) { lang in
+                            Button {
+                                vm.l10n.setLanguage(lang)
+                            } label: {
+                                if vm.l10n.currentLanguage == lang {
+                                    Label(lang.displayName, systemImage: "checkmark")
+                                } else {
+                                    Text(lang.displayName)
+                                }
+                            }
+                        }
                     } label: {
-                        Label("\(vm.l10n.t("menu.language")): \(vm.l10n.currentLanguage.displayName)", systemImage: "globe")
+                        Label("\(vm.l10n.t("menu.language")): \(vm.l10n.currentLanguage.shortCode)", systemImage: "globe")
                     }
                     Button {
                         vm.cycleAppearance()

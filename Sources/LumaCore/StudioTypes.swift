@@ -251,6 +251,7 @@ public struct ColorAdjustments: Codable, Equatable, Hashable, Sendable {
     public var levelsWhite: Double
     public var toneCurvePoints: [CurvePoint]
     public var colorBalanceShadowTint: ColorRGBA
+    public var colorBalanceMidtoneTint: ColorRGBA
     public var colorBalanceHighlightTint: ColorRGBA
     public var lutAssetID: UUID?
     public var lutIntensity: Double
@@ -270,6 +271,7 @@ public struct ColorAdjustments: Codable, Equatable, Hashable, Sendable {
         levelsWhite: Double = 1,
         toneCurvePoints: [CurvePoint] = [CurvePoint(x: 0, y: 0), CurvePoint(x: 0.5, y: 0.5), CurvePoint(x: 1, y: 1)],
         colorBalanceShadowTint: ColorRGBA = .clear,
+        colorBalanceMidtoneTint: ColorRGBA = .clear,
         colorBalanceHighlightTint: ColorRGBA = .clear,
         lutAssetID: UUID? = nil,
         lutIntensity: Double = 1
@@ -288,9 +290,33 @@ public struct ColorAdjustments: Codable, Equatable, Hashable, Sendable {
         self.levelsWhite = levelsWhite
         self.toneCurvePoints = toneCurvePoints
         self.colorBalanceShadowTint = colorBalanceShadowTint
+        self.colorBalanceMidtoneTint = colorBalanceMidtoneTint
         self.colorBalanceHighlightTint = colorBalanceHighlightTint
         self.lutAssetID = lutAssetID
         self.lutIntensity = lutIntensity
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        exposure = try c.decodeIfPresent(Double.self, forKey: .exposure) ?? 0
+        contrast = try c.decodeIfPresent(Double.self, forKey: .contrast) ?? 1
+        highlights = try c.decodeIfPresent(Double.self, forKey: .highlights) ?? 0
+        shadows = try c.decodeIfPresent(Double.self, forKey: .shadows) ?? 0
+        temperature = try c.decodeIfPresent(Double.self, forKey: .temperature) ?? 0
+        tint = try c.decodeIfPresent(Double.self, forKey: .tint) ?? 0
+        saturation = try c.decodeIfPresent(Double.self, forKey: .saturation) ?? 1
+        vibrance = try c.decodeIfPresent(Double.self, forKey: .vibrance) ?? 0
+        hslShifts = try c.decodeIfPresent([String: HSLRangeShift].self, forKey: .hslShifts) ?? [:]
+        levelsBlack = try c.decodeIfPresent(Double.self, forKey: .levelsBlack) ?? 0
+        levelsGamma = try c.decodeIfPresent(Double.self, forKey: .levelsGamma) ?? 1
+        levelsWhite = try c.decodeIfPresent(Double.self, forKey: .levelsWhite) ?? 1
+        toneCurvePoints = try c.decodeIfPresent([CurvePoint].self, forKey: .toneCurvePoints)
+            ?? [CurvePoint(x: 0, y: 0), CurvePoint(x: 0.5, y: 0.5), CurvePoint(x: 1, y: 1)]
+        colorBalanceShadowTint = try c.decodeIfPresent(ColorRGBA.self, forKey: .colorBalanceShadowTint) ?? .clear
+        colorBalanceMidtoneTint = try c.decodeIfPresent(ColorRGBA.self, forKey: .colorBalanceMidtoneTint) ?? .clear
+        colorBalanceHighlightTint = try c.decodeIfPresent(ColorRGBA.self, forKey: .colorBalanceHighlightTint) ?? .clear
+        lutAssetID = try c.decodeIfPresent(UUID.self, forKey: .lutAssetID)
+        lutIntensity = try c.decodeIfPresent(Double.self, forKey: .lutIntensity) ?? 1
     }
 
     public static let neutral = ColorAdjustments()

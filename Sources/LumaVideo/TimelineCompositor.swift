@@ -57,11 +57,20 @@ public final class TimelineCompositor: @unchecked Sendable {
                 let animatedTransform = clip.keyframes.evaluatedTransform(base: clip.transform, at: localTime)
                 let animatedOpacity = clip.keyframes.evaluatedOpacity(base: clip.opacity, at: localTime)
 
+                var fadeEnvelope = 1.0
+                if clip.fadeIn > 0.005 && localTime < clip.fadeIn {
+                    fadeEnvelope *= max(0.0, min(1.0, localTime / clip.fadeIn))
+                }
+                if clip.fadeOut > 0.005 && localTime > (clip.duration - clip.fadeOut) {
+                    fadeEnvelope *= max(0.0, min(1.0, (clip.duration - localTime) / clip.fadeOut))
+                }
+                let finalOpacity = animatedOpacity * fadeEnvelope
+
                 clipImg = renderEngine.applyTransform(animatedTransform, to: clipImg, canvasExtent: extent)
 
-                if animatedOpacity < 0.999 {
+                if finalOpacity < 0.999 {
                     clipImg = clipImg.applyingFilter("CIColorMatrix", parameters: [
-                        "inputAVector": CIVector(x: 0, y: 0, z: 0, w: animatedOpacity)
+                        "inputAVector": CIVector(x: 0, y: 0, z: 0, w: max(0, finalOpacity))
                     ])
                 }
 

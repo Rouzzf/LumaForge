@@ -115,6 +115,16 @@ struct AudioStudioView: View {
                 ), in: 40...220, step: 2)
                 .font(.system(size: 10.5, design: .monospaced))
                 .fixedSize()
+
+                StudioIconButton(
+                    systemImage: doc.metronomeEnabled ? "metronome.fill" : "metronome",
+                    size: 26,
+                    isActive: doc.metronomeEnabled,
+                    activeColor: .orange,
+                    helpText: vm.l10n.t("audio.metronome")
+                ) {
+                    vm.toggleAudioMetronome()
+                }
             }
 
             Spacer(minLength: 8)
@@ -426,7 +436,7 @@ struct AudioStudioView: View {
                 let rows = track.instrumentPreset == .drumKit ? drumPitches : pitches
 
                 ScrollView([.horizontal, .vertical]) {
-                    VStack(spacing: 2) {
+                    VStack(alignment: .leading, spacing: 2) {
                         ForEach(rows, id: \.self) { pitch in
                             HStack(spacing: 2) {
                                 Button {
@@ -442,19 +452,53 @@ struct AudioStudioView: View {
 
                                 ForEach(0..<16, id: \.self) { step in
                                     let beat = Double(step) * 0.5
-                                    let active = track.midiNotes.contains { $0.pitch == pitch && abs($0.startBeat - beat) < 0.1 }
+                                    let activeNote = track.midiNotes.first { $0.pitch == pitch && abs($0.startBeat - beat) < 0.1 }
                                     RoundedRectangle(cornerRadius: 3)
-                                        .fill(active ? Color.purple : Color.primary.opacity(step % 8 == 0 ? 0.16 : (step % 2 == 0 ? 0.09 : 0.05)))
+                                        .fill(activeNote != nil ? Color.purple.opacity(0.45 + 0.55 * Double(activeNote?.velocity ?? 100) / 127.0) : Color.primary.opacity(step % 8 == 0 ? 0.16 : (step % 2 == 0 ? 0.09 : 0.05)))
                                         .frame(width: 34, height: 18)
                                         .onTapGesture {
                                             vm.toggleMIDINote(trackID: track.id, pitch: pitch, beat: beat)
-                                            if !active {
+                                            if activeNote == nil {
                                                 vm.auditionMIDINote(pitch: pitch, preset: track.instrumentPreset)
                                             }
                                         }
                                 }
                             }
                         }
+
+                        // Interactive MIDI Velocity Lane
+                        HStack(spacing: 2) {
+                            Text(vm.l10n.t("piano.velocity"))
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 56, alignment: .trailing)
+
+                            ForEach(0..<16, id: \.self) { step in
+                                let beat = Double(step) * 0.5
+                                let stepNote = track.midiNotes.first { abs($0.startBeat - beat) < 0.1 }
+                                let velNorm = stepNote.map { Double($0.velocity) / 127.0 } ?? 0.0
+                                ZStack(alignment: .bottom) {
+                                    RoundedRectangle(cornerRadius: 2)
+                                        .fill(Color.primary.opacity(0.06))
+                                    if stepNote != nil {
+                                        RoundedRectangle(cornerRadius: 2)
+                                            .fill(Color.cyan.opacity(0.8))
+                                            .frame(height: max(4, CGFloat(velNorm) * 32))
+                                    }
+                                }
+                                .frame(width: 34, height: 34)
+                                .contentShape(Rectangle())
+                                .gesture(
+                                    DragGesture(minimumDistance: 0)
+                                        .onChanged { val in
+                                            guard let note = stepNote else { return }
+                                            let frac = max(0.05, min(1.0, 1.0 - Double(val.location.y / 34.0)))
+                                            vm.setMIDINoteVelocity(trackID: track.id, noteID: note.id, velocity: Int((frac * 127.0).rounded()))
+                                        }
+                                )
+                            }
+                        }
+                        .padding(.top, 6)
                     }
                     .padding(10)
                 }

@@ -164,6 +164,11 @@ public enum ActionCatalog {
         StudioActionDescriptor(id: "app.showShortcuts", titleKey: "action.showShortcuts", categoryKey: "cat.app", shortcutHint: "⌘/", iconName: "keyboard"),
         StudioActionDescriptor(id: "edit.duplicate", titleKey: "common.duplicate", categoryKey: "cat.edit", shortcutHint: "⌘D", iconName: "plus.square.on.square"),
         StudioActionDescriptor(id: "video.toggleSnap", titleKey: "video.snap", categoryKey: "cat.video", shortcutHint: "N", iconName: "magnet", studioScope: .video),
-        StudioActionDescriptor(id: "video.addMarker", titleKey: "video.addMarker", categoryKey: "cat.video", shortcutHint: "M", iconName: "bookmark.fill", studioScope: .video)
+        StudioActionDescriptor(id: "video.addMarker", titleKey: "video.addMarker", categoryKey: "cat.video", shortcutHint: "M", iconName: "bookmark.fill", studioScope: .video),
+        StudioActionDescriptor(id: "view.toggleRulers", titleKey: "view.rulers", categoryKey: "cat.image", shortcutHint: "⌘R", iconName: "ruler", studioScope: .image),
+        StudioActionDescriptor(id: "layer.group", titleKey: "action.groupLayers", categoryKey: "cat.image", shortcutHint: "⌘G", iconName: "folder", studioScope: .image),
+        StudioActionDescriptor(id: "layer.ungroup", titleKey: "action.ungroupLayers", categoryKey: "cat.image", shortcutHint: "⇧⌘G", iconName: "folder.badge.minus", studioScope: .image),
+        StudioActionDescriptor(id: "video.detachAudio", titleKey: "video.detachAudio", categoryKey: "cat.video", shortcutHint: "", iconName: "waveform.path.ecg", studioScope: .video),
+        StudioActionDescriptor(id: "audio.toggleMetronome", titleKey: "audio.metronome", categoryKey: "cat.audio", shortcutHint: "", iconName: "metronome", studioScope: .audio)
     ]
 }

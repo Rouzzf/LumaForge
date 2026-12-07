@@ -287,6 +287,93 @@ struct TransformInspectorSection: View {
     }
 }
 
+struct ColorWheelControl: View {
+    let label: String
+    @Binding var color: ColorRGBA
+
+    private let wheelSize: CGFloat = 68
+
+    private var puckOffset: CGSize {
+        guard color.a > 0.005 else { return .zero }
+        let ns = NSColor(calibratedRed: color.r, green: color.g, blue: color.b, alpha: 1)
+        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        ns.usingColorSpace(.sRGB)?.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+        let angle = Double(h) * 2.0 * .pi
+        let radius = min(1.0, max(0.0, color.a)) * Double(wheelSize * 0.44)
+        return CGSize(width: cos(angle) * radius, height: sin(angle) * radius)
+    }
+
+    var body: some View {
+        VStack(spacing: 4) {
+            ZStack {
+                Circle()
+                    .fill(
+                        AngularGradient(
+                            gradient: Gradient(colors: [.red, .yellow, .green, .cyan, .blue, .purple, .red]),
+                            center: .center
+                        )
+                    )
+                    .overlay(
+                        RadialGradient(
+                            gradient: Gradient(colors: [Color(white: 0.45), .clear]),
+                            center: .center,
+                            startRadius: 0,
+                            endRadius: wheelSize * 0.5
+                        )
+                    )
+                    .overlay(Circle().stroke(Color.primary.opacity(0.22), lineWidth: 1))
+
+                // Crosshair
+                Path { p in
+                    let mid = wheelSize * 0.5
+                    p.move(to: CGPoint(x: mid - 6, y: mid))
+                    p.addLine(to: CGPoint(x: mid + 6, y: mid))
+                    p.move(to: CGPoint(x: mid, y: mid - 6))
+                    p.addLine(to: CGPoint(x: mid, y: mid + 6))
+                }
+                .stroke(Color.white.opacity(0.45), lineWidth: 1)
+
+                Circle()
+                    .fill(color.a > 0.01 ? swiftUIColor(from: color) : Color.white)
+                    .frame(width: 10, height: 10)
+                    .overlay(Circle().stroke(Color.black.opacity(0.8), lineWidth: 1.5))
+                    .offset(puckOffset)
+            }
+            .frame(width: wheelSize, height: wheelSize)
+            .contentShape(Circle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { val in
+                        let cx = wheelSize * 0.5
+                        let dx = val.location.x - cx
+                        let dy = val.location.y - cx
+                        let maxR = wheelSize * 0.44
+                        let dist = min(maxR, hypot(dx, dy))
+                        let strength = Double(dist / maxR)
+                        if strength < 0.04 {
+                            color = .clear
+                            return
+                        }
+                        var angle = atan2(dy, dx) / (2.0 * .pi)
+                        if angle < 0 { angle += 1.0 }
+                        let picked = NSColor(calibratedHue: CGFloat(angle), saturation: CGFloat(min(1.0, strength * 1.1)), brightness: 1.0, alpha: 1.0)
+                            .usingColorSpace(.sRGB) ?? .white
+                        color = ColorRGBA(r: picked.redComponent, g: picked.greenComponent, b: picked.blueComponent, a: strength)
+                    }
+            )
+            .onTapGesture(count: 2) {
+                color = .clear
+            }
+
+            Text(label)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(color.a > 0.01 ? .primary : .secondary)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
 struct ColorGradingSection: View {
     let l10n: LocalizationManager
     @Binding var adjustments: ColorAdjustments
@@ -299,6 +386,27 @@ struct ColorGradingSection: View {
             if let histogram {
                 ProVideoScopeView(l10n: l10n, histogram: histogram, scopes: scopes)
             }
+
+            HStack {
+                Text(l10n.t("color.wheels")).font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                Spacer()
+                if adjustments.colorBalanceShadowTint.a > 0.005 ||
+                    adjustments.colorBalanceMidtoneTint.a > 0.005 ||
+                    adjustments.colorBalanceHighlightTint.a > 0.005 {
+                    Button(l10n.t("common.reset")) {
+                        adjustments.colorBalanceShadowTint = .clear
+                        adjustments.colorBalanceMidtoneTint = .clear
+                        adjustments.colorBalanceHighlightTint = .clear
+                    }
+                    .controlSize(.mini)
+                }
+            }
+            HStack(spacing: 6) {
+                ColorWheelControl(label: l10n.t("color.lift"), color: $adjustments.colorBalanceShadowTint)
+                ColorWheelControl(label: l10n.t("color.gamma"), color: $adjustments.colorBalanceMidtoneTint)
+                ColorWheelControl(label: l10n.t("color.gain"), color: $adjustments.colorBalanceHighlightTint)
+            }
+            .padding(.vertical, 2)
 
             LabeledSliderRow(l10n.t("color.exposure"), value: $adjustments.exposure, in: -2.5...2.5, defaultValue: 0)
             LabeledSliderRow(l10n.t("color.contrast"), value: $adjustments.contrast, in: 0.4...1.8, defaultValue: 1.0)

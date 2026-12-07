@@ -363,6 +363,10 @@ struct VideoStudioView: View {
                                             onDelete: {
                                                 vm.selectedVideoClipID = clip.id
                                                 vm.deleteSelectedVideoClip(ripple: false)
+                                            },
+                                            onDetachAudio: {
+                                                vm.selectedVideoClipID = clip.id
+                                                vm.detachAudioFromSelectedVideoClip()
                                             }
                                         )
                                     }
@@ -401,6 +405,18 @@ struct VideoStudioView: View {
 
         InspectorCard(title: clip.name) {
             LabeledSliderRow(vm.l10n.t("video.speed"), value: binding.speed, in: 0.25...4.0, defaultValue: 1.0, format: "%.2fx")
+            LabeledSliderRow(vm.l10n.t("video.fadeIn"), value: binding.fadeIn, in: 0...3.0, defaultValue: 0, format: "%.2fs")
+            LabeledSliderRow(vm.l10n.t("video.fadeOut"), value: binding.fadeOut, in: 0...3.0, defaultValue: 0, format: "%.2fs")
+
+            if case .videoAsset = clip.sourceKind {
+                Button {
+                    vm.detachAudioFromSelectedVideoClip()
+                } label: {
+                    Label(vm.l10n.t("video.detachAudio"), systemImage: "waveform.path.ecg")
+                        .font(.system(size: 11, weight: .medium))
+                }
+                .controlSize(.small)
+            }
 
             HStack {
                 Text(vm.l10n.t("video.speedRamp")).font(.system(size: 11)).foregroundStyle(.secondary)
@@ -627,6 +643,7 @@ private struct InteractiveTimelineClipView: View {
     let onDuplicate: () -> Void
     let onRippleDelete: () -> Void
     let onDelete: () -> Void
+    let onDetachAudio: () -> Void
 
     @State private var dragBaseStart: Double?
     @State private var dragOffsetY: CGFloat = 0
@@ -641,6 +658,31 @@ private struct InteractiveTimelineClipView: View {
         ZStack(alignment: .bottomLeading) {
             RoundedRectangle(cornerRadius: 6)
                 .fill(tint.opacity(isSelected ? 0.92 : 0.72))
+
+            if clip.fadeIn > 0.01 || clip.fadeOut > 0.01 {
+                Canvas { ctx, size in
+                    if clip.fadeIn > 0.01 {
+                        let fw = min(size.width * 0.5, CGFloat(clip.fadeIn * zoom))
+                        var p = Path()
+                        p.move(to: .zero)
+                        p.addLine(to: CGPoint(x: fw, y: 0))
+                        p.addLine(to: CGPoint(x: 0, y: size.height))
+                        p.closeSubpath()
+                        ctx.fill(p, with: .color(.black.opacity(0.45)))
+                    }
+                    if clip.fadeOut > 0.01 {
+                        let fw = min(size.width * 0.5, CGFloat(clip.fadeOut * zoom))
+                        var p = Path()
+                        p.move(to: CGPoint(x: size.width, y: 0))
+                        p.addLine(to: CGPoint(x: size.width - fw, y: 0))
+                        p.addLine(to: CGPoint(x: size.width, y: size.height))
+                        p.closeSubpath()
+                        ctx.fill(p, with: .color(.black.opacity(0.45)))
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .allowsHitTesting(false)
+            }
 
             if !thumbnails.isEmpty {
                 HStack(spacing: 1) {
@@ -779,6 +821,9 @@ private struct InteractiveTimelineClipView: View {
         .contextMenu {
             Button("Split (B)", action: onSplit)
             Button("Duplicate (⌘D)", action: onDuplicate)
+            if case .videoAsset = clip.sourceKind {
+                Button("Detach Audio", action: onDetachAudio)
+            }
             Divider()
             Button("Ripple Delete", role: .destructive, action: onRippleDelete)
             Button("Delete", role: .destructive, action: onDelete)

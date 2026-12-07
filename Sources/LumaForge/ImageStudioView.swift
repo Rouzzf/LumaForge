@@ -17,8 +17,11 @@ struct ImageStudioView: View {
             }
             .frame(minWidth: 200, idealWidth: 235, maxWidth: 290)
 
-            // Center: Metal GPU Canvas + Snap Guides + Draggable Before/After Wipe + Bottom Zoom Bar
+            // Center: Top Context Options Bar + Metal GPU Canvas + Rulers/Guides + Snap Guides + Draggable Before/After Wipe + Bottom Zoom Bar
             VStack(spacing: 0) {
+                canvasContextOptionsBar
+                Divider()
+
                 if vm.persona.showsQuickMagicBar {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
@@ -254,6 +257,29 @@ struct ImageStudioView: View {
                                 .allowsHitTesting(false)
                         }
 
+                        // Pixel Rulers & Draggable Cyan Guides (⌘R)
+                        if vm.showRulers, let activeDoc = vm.activeImageDocument {
+                            let ptScale = min(geo.size.width / docW, geo.size.height / docH) * 0.90 * vm.canvasZoom
+                            let ptDrawW = docW * ptScale
+                            let ptDrawH = docH * ptScale
+                            let ptDx = (geo.size.width - ptDrawW) * 0.5 + vm.canvasPan.width
+                            let ptTopY = (geo.size.height - ptDrawH) * 0.5 + vm.canvasPan.height
+                            let cRect = CGRect(x: ptDx, y: ptTopY, width: ptDrawW, height: ptDrawH)
+
+                            CanvasRulersAndGuidesOverlay(
+                                viewSize: geo.size,
+                                canvasRect: cRect,
+                                docWidth: Double(activeDoc.width),
+                                docHeight: Double(activeDoc.height),
+                                guides: activeDoc.guides,
+                                onAddGuide: { isH, pos in vm.addCanvasGuide(horizontal: isH, position: pos) },
+                                onDragGuideBegin: { vm.beginInteractiveEdit(actionKey: "view.rulers") },
+                                onMoveGuide: { id, pos in vm.updateCanvasGuide(id: id, position: pos) },
+                                onDragGuideEnd: { vm.commitInteractiveEdit() },
+                                onRemoveGuide: { id in vm.removeCanvasGuide(id: id) }
+                            )
+                        }
+
                         // Interactive Before/After Wipe Divider
                         if vm.showBeforeAfter {
                             let splitX = geo.size.width * CGFloat(vm.beforeAfterSplitRatio)
@@ -374,6 +400,11 @@ struct ImageStudioView: View {
                     Button(vm.l10n.t("action.flipV")) { vm.flipSelectedLayer(horizontal: false) }
                     Button(vm.l10n.t("action.clearPaint")) { vm.clearSelectedLayerPaintStrokes() }
                     Divider()
+                    Button("\(vm.l10n.t("action.groupLayers")) (⌘G)") { vm.groupSelectedLayers() }
+                    if vm.selectedLayer?.kind == .group {
+                        Button("\(vm.l10n.t("action.ungroupLayers")) (⇧⌘G)") { vm.ungroupSelectedLayer() }
+                    }
+                    Divider()
                     Button(vm.l10n.t("action.flattenVisible")) { vm.flattenVisibleLayers() }
                     Button(vm.l10n.t("action.import3D")) { vm.import3DModelPanel() }
                 } label: {
@@ -461,7 +492,8 @@ struct ImageStudioView: View {
                         Text(layer.name)
                             .font(.system(size: 12, weight: .medium))
                             .lineLimit(1)
-                        Text("\(vm.l10n.t(layer.kind.localizationKey)) · \(Int(layer.opacity * 100))%")
+                        let childSuffix = layer.kind == .group ? " (\(layer.children.count))" : ""
+                        Text("\(vm.l10n.t(layer.kind.localizationKey))\(childSuffix) · \(Int(layer.opacity * 100))%")
                             .font(.system(size: 10))
                             .foregroundStyle(.secondary)
                     }
@@ -482,6 +514,19 @@ struct ImageStudioView: View {
                     Button(vm.l10n.t("common.duplicate")) {
                         vm.selectedLayerID = layer.id
                         vm.duplicateSelectedLayer()
+                    }
+                    Button(vm.l10n.t("action.groupLayers")) {
+                        if !vm.selectedLayerIDs.contains(layer.id) {
+                            vm.selectedLayerID = layer.id
+                            vm.selectedLayerIDs = [layer.id]
+                        }
+                        vm.groupSelectedLayers()
+                    }
+                    if layer.kind == .group {
+                        Button(vm.l10n.t("action.ungroupLayers")) {
+                            vm.selectedLayerID = layer.id
+                            vm.ungroupSelectedLayer()
+                        }
                     }
                     Button(layer.isLocked ? "Unlock" : "Lock") {
                         toggleLayerLock(layer.id)
@@ -588,6 +633,13 @@ struct ImageStudioView: View {
                 Button(vm.l10n.t("selection.clear")) { vm.activeSelectionRect = nil }.controlSize(.small)
             }
             Spacer()
+            StudioIconButton(
+                systemImage: "ruler",
+                size: 24,
+                isActive: vm.showRulers,
+                helpText: "\(vm.l10n.t("view.rulers")) (⌘R)"
+            ) { vm.showRulers.toggle() }
+
             StudioIconButton(
                 systemImage: "checkerboard.rectangle",
                 size: 24,
@@ -822,6 +874,272 @@ struct ImageStudioView: View {
         case .adjustment: return "slider.horizontal.3"
         case .group: return "folder"
         case .nestedComp: return "square.stack.3d.up"
+        }
+    }
+
+    @ViewBuilder
+    private var canvasContextOptionsBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                Label(contextToolLabel, systemImage: contextToolIcon)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .fixedSize()
+
+                Divider().frame(height: 16)
+
+                switch vm.activeImageTool {
+                case .select, .text, .shape, .model3D:
+                    Button { vm.groupSelectedLayers() } label: {
+                        Label(vm.l10n.t("action.groupLayers"), systemImage: "folder")
+                            .font(.system(size: 10.5))
+                    }
+                    .controlSize(.mini)
+                    .help("⌘G")
+
+                    if vm.selectedLayer?.kind == .group {
+                        Button { vm.ungroupSelectedLayer() } label: {
+                            Label(vm.l10n.t("action.ungroupLayers"), systemImage: "folder.badge.minus")
+                                .font(.system(size: 10.5))
+                        }
+                        .controlSize(.mini)
+                        .help("⇧⌘G")
+                    }
+
+                    Divider().frame(height: 16)
+
+                    Button { vm.addCanvasGuide(horizontal: true) } label: {
+                        Text("+ H")
+                            .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    }
+                    .controlSize(.mini)
+                    .help(vm.l10n.t("action.addGuideH"))
+
+                    Button { vm.addCanvasGuide(horizontal: false) } label: {
+                        Text("+ V")
+                            .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    }
+                    .controlSize(.mini)
+                    .help(vm.l10n.t("action.addGuideV"))
+
+                    if !(vm.activeImageDocument?.guides.isEmpty ?? true) {
+                        Button(vm.l10n.t("action.clearGuides")) { vm.clearCanvasGuides() }
+                            .controlSize(.mini)
+                    }
+
+                case .brush, .eraser, .maskBrush:
+                    Text(vm.l10n.t("brush.size")).font(.system(size: 10.5)).foregroundStyle(.secondary)
+                    Slider(value: $vm.brushSize, in: 4...160).frame(width: 82).controlSize(.mini)
+                    Text("\(Int(vm.brushSize))px").font(.system(size: 10, design: .monospaced)).frame(width: 34)
+                    Text(vm.l10n.t("brush.hardness")).font(.system(size: 10.5)).foregroundStyle(.secondary)
+                    Slider(value: $vm.brushHardness, in: 0.1...1.0).frame(width: 68).controlSize(.mini)
+                    if vm.activeImageTool == .brush {
+                        ColorPicker("", selection: Binding(
+                            get: { swiftUIColor(from: vm.brushColor) },
+                            set: { vm.brushColor = rgbaColor(from: $0) }
+                        ))
+                        .labelsHidden()
+                        .controlSize(.mini)
+                    }
+
+                case .marquee:
+                    if vm.activeSelectionRect != nil {
+                        Button(vm.l10n.t("selection.mask")) { vm.applyMaskFromSelection(inverted: false) }.controlSize(.mini)
+                        Button(vm.l10n.t("selection.invertMask")) { vm.applyMaskFromSelection(inverted: true) }.controlSize(.mini)
+                        Button(vm.l10n.t("selection.crop")) { vm.cropToSelection() }.controlSize(.mini)
+                        Button(vm.l10n.t("selection.clear")) { vm.activeSelectionRect = nil }.controlSize(.mini)
+                    } else {
+                        Text(vm.l10n.t("tool.marquee")).font(.system(size: 10.5)).foregroundStyle(.secondary)
+                    }
+
+                case .pen:
+                    Button(vm.l10n.t("pen.finish")) { vm.finishPenPath(closed: true) }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.mini)
+                    Button(vm.l10n.t("common.cancel")) { vm.finishPenPath(closed: false) }
+                        .controlSize(.mini)
+
+                case .crop:
+                    Button("16:9") { vm.cropRect = Rect2D(x: 0.05, y: 0.12, width: 0.9, height: 0.76) }.controlSize(.mini)
+                    Button("1:1") { vm.cropRect = Rect2D(x: 0.22, y: 0.1, width: 0.56, height: 0.8) }.controlSize(.mini)
+                    Button(vm.l10n.t("crop.apply")) { vm.applyCanvasCrop() }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.mini)
+                    Button(vm.l10n.t("common.cancel")) { vm.activeImageTool = .select }.controlSize(.mini)
+
+                case .eyedropper:
+                    let r = Int((vm.brushColor.r * 255).rounded())
+                    let g = Int((vm.brushColor.g * 255).rounded())
+                    let b = Int((vm.brushColor.b * 255).rounded())
+                    let hex = String(format: "#%02X%02X%02X", r, g, b)
+                    Circle().fill(swiftUIColor(from: vm.brushColor)).frame(width: 14, height: 14)
+                    Text(hex).font(.system(size: 11, design: .monospaced))
+                    Button("Copy") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(hex, forType: .string)
+                        vm.statusMessage = "Copied \(hex)"
+                    }
+                    .controlSize(.mini)
+                }
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 30)
+        }
+        .frame(height: 30)
+        .background(.bar)
+    }
+
+    private var contextToolLabel: String {
+        switch vm.activeImageTool {
+        case .select: return vm.selectedLayer?.name ?? vm.l10n.t("studio.contextBar")
+        case .marquee: return vm.l10n.t("tool.marquee")
+        case .pen: return vm.l10n.t("tool.pen")
+        case .brush: return vm.l10n.t("tool.brush")
+        case .eraser: return vm.l10n.t("tool.eraser")
+        case .eyedropper: return vm.l10n.t("tool.eyedropper")
+        case .crop: return vm.l10n.t("tool.crop")
+        case .maskBrush: return vm.l10n.t("tool.maskBrush")
+        case .text: return vm.l10n.t("layer.kind.text")
+        case .shape: return vm.l10n.t("layer.kind.shape")
+        case .model3D: return vm.l10n.t("layer.kind.model3D")
+        }
+    }
+
+    private var contextToolIcon: String {
+        switch vm.activeImageTool {
+        case .select: return "cursorarrow"
+        case .marquee: return "rectangle.dashed"
+        case .pen: return "pencil.tip"
+        case .brush: return "paintbrush.pointed"
+        case .eraser: return "eraser"
+        case .eyedropper: return "eyedropper"
+        case .crop: return "crop"
+        case .maskBrush: return "circle.lefthalf.filled"
+        case .text: return "textformat"
+        case .shape: return "square.on.circle"
+        case .model3D: return "cube.transparent"
+        }
+    }
+}
+
+private struct CanvasRulersAndGuidesOverlay: View {
+    let viewSize: CGSize
+    let canvasRect: CGRect
+    let docWidth: Double
+    let docHeight: Double
+    let guides: [CanvasGuide]
+    let onAddGuide: (Bool, Double) -> Void
+    let onDragGuideBegin: () -> Void
+    let onMoveGuide: (UUID, Double) -> Void
+    let onDragGuideEnd: () -> Void
+    let onRemoveGuide: (UUID) -> Void
+
+    private let rulerThick: CGFloat = 18
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            // Cyan Guide Lines across canvas
+            ForEach(guides) { guide in
+                if guide.isHorizontal {
+                    let yPos = canvasRect.minY + CGFloat(guide.position / max(1, docHeight)) * canvasRect.height
+                    ZStack {
+                        Color.clear.frame(width: viewSize.width, height: 10)
+                        Rectangle()
+                            .fill(Color.cyan.opacity(0.85))
+                            .frame(width: viewSize.width, height: 1)
+                    }
+                    .position(x: viewSize.width * 0.5, y: yPos)
+                    .gesture(
+                        DragGesture()
+                            .onChanged { val in
+                                onDragGuideBegin()
+                                let px = Double((val.location.y - canvasRect.minY) / max(1, canvasRect.height)) * docHeight
+                                onMoveGuide(guide.id, px)
+                            }
+                            .onEnded { _ in onDragGuideEnd() }
+                    )
+                    .onTapGesture(count: 2) { onRemoveGuide(guide.id) }
+                    .contextMenu {
+                        Button("Remove Guide", role: .destructive) { onRemoveGuide(guide.id) }
+                    }
+                } else {
+                    let xPos = canvasRect.minX + CGFloat(guide.position / max(1, docWidth)) * canvasRect.width
+                    ZStack {
+                        Color.clear.frame(width: 10, height: viewSize.height)
+                        Rectangle()
+                            .fill(Color.cyan.opacity(0.85))
+                            .frame(width: 1, height: viewSize.height)
+                    }
+                    .position(x: xPos, y: viewSize.height * 0.5)
+                    .gesture(
+                        DragGesture()
+                            .onChanged { val in
+                                onDragGuideBegin()
+                                let px = Double((val.location.x - canvasRect.minX) / max(1, canvasRect.width)) * docWidth
+                                onMoveGuide(guide.id, px)
+                            }
+                            .onEnded { _ in onDragGuideEnd() }
+                    )
+                    .onTapGesture(count: 2) { onRemoveGuide(guide.id) }
+                    .contextMenu {
+                        Button("Remove Guide", role: .destructive) { onRemoveGuide(guide.id) }
+                    }
+                }
+            }
+
+            // Top Horizontal Ruler Strip (click to drop vertical guide)
+            Canvas { ctx, size in
+                ctx.fill(Path(CGRect(x: 0, y: 0, width: size.width, height: size.height)), with: .color(Color.black.opacity(0.55)))
+                let step: Double = docWidth > 2000 ? 400 : 200
+                var px: Double = 0
+                while px <= docWidth {
+                    let x = canvasRect.minX + CGFloat(px / max(1, docWidth)) * canvasRect.width
+                    if x >= rulerThick && x <= size.width {
+                        var tick = Path()
+                        tick.move(to: CGPoint(x: x, y: size.height - 6))
+                        tick.addLine(to: CGPoint(x: x, y: size.height))
+                        ctx.stroke(tick, with: .color(.white.opacity(0.6)), lineWidth: 1)
+                        let text = Text("\(Int(px))").font(.system(size: 8, design: .monospaced)).foregroundStyle(.white.opacity(0.72))
+                        ctx.draw(text, at: CGPoint(x: x + 12, y: 7))
+                    }
+                    px += step
+                }
+            }
+            .frame(width: viewSize.width, height: rulerThick)
+            .contentShape(Rectangle())
+            .onTapGesture { loc in
+                let px = Double((loc.x - canvasRect.minX) / max(1, canvasRect.width)) * docWidth
+                onAddGuide(false, px)
+            }
+
+            // Left Vertical Ruler Strip (click to drop horizontal guide)
+            Canvas { ctx, size in
+                ctx.fill(Path(CGRect(x: 0, y: rulerThick, width: size.width, height: size.height - rulerThick)), with: .color(Color.black.opacity(0.55)))
+                let step: Double = docHeight > 2000 ? 400 : 200
+                var px: Double = 0
+                while px <= docHeight {
+                    let y = canvasRect.minY + CGFloat(px / max(1, docHeight)) * canvasRect.height
+                    if y >= rulerThick && y <= size.height {
+                        var tick = Path()
+                        tick.move(to: CGPoint(x: size.width - 6, y: y))
+                        tick.addLine(to: CGPoint(x: size.width, y: y))
+                        ctx.stroke(tick, with: .color(.white.opacity(0.6)), lineWidth: 1)
+                    }
+                    px += step
+                }
+            }
+            .frame(width: rulerThick, height: viewSize.height)
+            .contentShape(Rectangle())
+            .onTapGesture { loc in
+                let py = Double((loc.y - canvasRect.minY) / max(1, canvasRect.height)) * docHeight
+                onAddGuide(true, py)
+            }
+
+            // Top-Left Corner Box
+            Rectangle()
+                .fill(Color.black.opacity(0.75))
+                .frame(width: rulerThick, height: rulerThick)
+                .overlay(Text("px").font(.system(size: 7.5, design: .monospaced)).foregroundStyle(.secondary))
         }
     }
 }
