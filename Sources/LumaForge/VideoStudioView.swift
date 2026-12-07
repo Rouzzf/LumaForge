@@ -73,9 +73,18 @@ struct VideoStudioView: View {
             StudioIconButton(systemImage: "forward.fill", size: 24, helpText: "L (+1s)") {
                 vm.shuttleVideo(stepSeconds: 1.0)
             }
+            StudioIconButton(
+                systemImage: "repeat",
+                size: 24,
+                isActive: vm.isVideoLoopEnabled,
+                activeColor: .accentColor,
+                helpText: vm.l10n.t("video.loop")
+            ) {
+                vm.isVideoLoopEnabled.toggle()
+            }
 
             if let doc = vm.activeVideoDocument {
-                Text(String(format: "%.2fs / %.2fs", vm.videoPlayhead, doc.durationSeconds))
+                Text("\(TimelineMath.formatSMPTE(seconds: vm.videoPlayhead, fps: doc.fps)) / \(TimelineMath.formatSMPTE(seconds: doc.durationSeconds, fps: doc.fps))")
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -296,17 +305,33 @@ struct VideoStudioView: View {
                                         .frame(width: totalWidth, height: 48)
 
                                     ForEach(track.clips) { clip in
+                                        let isClipSelected = vm.selectedVideoClipID == clip.id || vm.selectedVideoClipIDs.contains(clip.id)
+                                        let useBatchShift = vm.selectedVideoClipIDs.count > 1 && vm.selectedVideoClipIDs.contains(clip.id)
                                         InteractiveTimelineClipView(
                                             clip: clip,
-                                            isSelected: vm.selectedVideoClipID == clip.id,
+                                            isSelected: isClipSelected,
+                                            isBatchSelected: useBatchShift,
                                             isLocked: track.isLocked,
                                             zoom: vm.timelineZoom,
                                             tint: colorForClip(clip.sourceKind),
                                             thumbnails: vm.clipThumbnails[clip.id] ?? [],
                                             onAppearLoadThumbnails: { vm.refreshClipThumbnails(for: clip) },
-                                            onSelect: { vm.selectedVideoClipID = clip.id },
+                                            onSelect: {
+                                                if NSEvent.modifierFlags.contains(.command) {
+                                                    if vm.selectedVideoClipIDs.contains(clip.id) {
+                                                        vm.selectedVideoClipIDs.remove(clip.id)
+                                                    } else {
+                                                        if let prev = vm.selectedVideoClipID { vm.selectedVideoClipIDs.insert(prev) }
+                                                        vm.selectedVideoClipIDs.insert(clip.id)
+                                                    }
+                                                } else {
+                                                    vm.selectedVideoClipIDs = [clip.id]
+                                                }
+                                                vm.selectedVideoClipID = clip.id
+                                            },
                                             onDragStart: { vm.beginInteractiveEdit(actionKey: "menu.edit") },
                                             onMoveStartTime: { newStart in vm.moveVideoClip(clipID: clip.id, toStartTime: newStart) },
+                                            onBatchShiftDelta: { deltaSec in vm.batchShiftSelectedClips(deltaSeconds: deltaSec) },
                                             onMoveAcrossTracks: { deltaTracks, newStart in
                                                 let targetIdx = max(0, min(doc.tracks.count - 1, trackIndex + deltaTracks))
                                                 vm.moveVideoClipAcrossTracks(clipID: clip.id, toTrackID: doc.tracks[targetIdx].id, newStartTime: newStart)
@@ -479,14 +504,53 @@ struct VideoStudioView: View {
                     Label(vm.l10n.t("ai.autoCaptions"), systemImage: "waveform.badge.magnifyingglass")
                 }
                 .controlSize(.small)
+
+                Button {
+                    vm.exportSubtitlesPanel()
+                } label: {
+                    Image(systemName: "square.and.arrow.up")
+                }
+                .controlSize(.small)
+                .help(vm.l10n.t("action.exportSRT"))
             }
 
             if let doc = vm.activeVideoDocument {
                 ForEach(doc.subtitles) { cue in
-                    HStack {
-                        Text(String(format: "%.1fs", cue.startTime))
-                            .font(.system(size: 10, design: .monospaced))
-                            .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Button {
+                                vm.scrubVideo(to: cue.startTime)
+                            } label: {
+                                Text(String(format: "%.1fs → %.1fs", cue.startTime, cue.endTime))
+                                    .font(.system(size: 10, design: .monospaced))
+                                    .foregroundStyle(Color.accentColor)
+                            }
+                            .buttonStyle(.plain)
+                            Spacer()
+                            Stepper("", value: Binding(
+                                get: { cue.endTime },
+                                set: { newEnd in
+                                    vm.mutateProject(actionKey: "video.subtitles") { proj in
+                                        let idx = proj.videoDocuments.firstIndex(where: { $0.id == proj.activeVideoDocID }) ?? 0
+                                        if let cIdx = proj.videoDocuments[idx].subtitles.firstIndex(where: { $0.id == cue.id }) {
+                                            proj.videoDocuments[idx].subtitles[cIdx].endTime = max(cue.startTime + 0.3, newEnd)
+                                        }
+                                    }
+                                }
+                            ), in: (cue.startTime + 0.3)...doc.durationSeconds, step: 0.2)
+                            .labelsHidden()
+                            .controlSize(.mini)
+
+                            Button {
+                                vm.deleteSubtitleCue(id: cue.id)
+                            } label: {
+                                Image(systemName: "trash")
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+
                         TextField("", text: Binding(
                             get: { cue.text },
                             set: { newText in
@@ -501,6 +565,7 @@ struct VideoStudioView: View {
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 11))
                     }
+                    .padding(.vertical, 2)
                 }
             }
         }
@@ -521,6 +586,7 @@ struct VideoStudioView: View {
 private struct InteractiveTimelineClipView: View {
     let clip: VideoClip
     let isSelected: Bool
+    let isBatchSelected: Bool
     let isLocked: Bool
     let zoom: Double
     let tint: Color
@@ -529,6 +595,7 @@ private struct InteractiveTimelineClipView: View {
     let onSelect: () -> Void
     let onDragStart: () -> Void
     let onMoveStartTime: (Double) -> Void
+    let onBatchShiftDelta: (Double) -> Void
     let onMoveAcrossTracks: (Int, Double) -> Void
     let onMoveKeyframe: (Double, Double) -> Void
     let onTrim: (Double, Double) -> Void
@@ -541,6 +608,7 @@ private struct InteractiveTimelineClipView: View {
     @State private var dragBaseStart: Double?
     @State private var dragOffsetY: CGFloat = 0
     @State private var lastTrimTranslation: CGFloat = 0
+    @State private var lastBatchTranslation: CGFloat = 0
 
     var body: some View {
         let clipX = CGFloat(clip.startTime) * CGFloat(zoom)
@@ -657,13 +725,20 @@ private struct InteractiveTimelineClipView: View {
                 .onChanged { val in
                     guard !isLocked else { return }
                     if dragBaseStart == nil {
-                        onSelect()
+                        if !isBatchSelected { onSelect() }
                         dragBaseStart = clip.startTime
+                        lastBatchTranslation = 0
                         onDragStart()
                     }
-                    let deltaSec = Double(val.translation.width) / zoom
-                    onMoveStartTime((dragBaseStart ?? clip.startTime) + deltaSec)
-                    dragOffsetY = val.translation.height
+                    if isBatchSelected {
+                        let d = Double(val.translation.width - lastBatchTranslation) / zoom
+                        lastBatchTranslation = val.translation.width
+                        onBatchShiftDelta(d)
+                    } else {
+                        let deltaSec = Double(val.translation.width) / zoom
+                        onMoveStartTime((dragBaseStart ?? clip.startTime) + deltaSec)
+                        dragOffsetY = val.translation.height
+                    }
                 }
                 .onEnded { val in
                     let base = dragBaseStart ?? clip.startTime
@@ -671,7 +746,8 @@ private struct InteractiveTimelineClipView: View {
                     let deltaTracks = Int((val.translation.height / 54.0).rounded())
                     dragOffsetY = 0
                     dragBaseStart = nil
-                    if deltaTracks != 0 && !isLocked {
+                    lastBatchTranslation = 0
+                    if !isBatchSelected && deltaTracks != 0 && !isLocked {
                         onMoveAcrossTracks(deltaTracks, finalStart)
                     }
                     onDragEnd()

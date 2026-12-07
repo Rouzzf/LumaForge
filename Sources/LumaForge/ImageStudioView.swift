@@ -51,7 +51,9 @@ struct ImageStudioView: View {
                             pan: vm.canvasPan,
                             renderVersion: vm.imageRenderVersion,
                             docSize: CGSize(width: docW, height: docH),
-                            isPaintMode: vm.activeImageTool == .brush || vm.activeImageTool == .eraser,
+                            isPaintMode: vm.activeImageTool == .brush || vm.activeImageTool == .eraser || vm.activeImageTool == .maskBrush,
+                            isTapOnlyMode: vm.activeImageTool == .eyedropper,
+                            cursorMode: (vm.activeImageTool == .eyedropper ? .eyedropper : ((vm.activeImageTool == .brush || vm.activeImageTool == .eraser || vm.activeImageTool == .maskBrush) ? .crosshair : .arrow)),
                             onZoomDelta: { delta in
                                 vm.canvasZoom = max(0.2, min(4.0, vm.canvasZoom + delta))
                             },
@@ -59,8 +61,12 @@ struct ImageStudioView: View {
                                 vm.canvasPan = CGSize(width: vm.canvasPan.width + delta.width, height: vm.canvasPan.height + delta.height)
                             },
                             onTapNormalized: { pt in
-                                vm.editingTextInline = false
-                                vm.hitTestAndSelectLayer(normalizedPoint: pt)
+                                if vm.activeImageTool == .eyedropper {
+                                    vm.sampleCanvasColor(atNormalizedPoint: pt)
+                                } else {
+                                    vm.editingTextInline = false
+                                    vm.hitTestAndSelectLayer(normalizedPoint: pt)
+                                }
                             },
                             onDoubleTapNormalized: { pt in
                                 vm.hitTestAndSelectLayer(normalizedPoint: pt)
@@ -268,20 +274,21 @@ struct ImageStudioView: View {
 
     private var toolStrip: some View {
         VStack(alignment: .leading, spacing: 8) {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 5), spacing: 5) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 4), spacing: 5) {
                 StudioIconButton(systemImage: "cursorarrow", size: 28, isActive: vm.activeImageTool == .select, helpText: "V") { vm.activeImageTool = .select }
                 StudioIconButton(systemImage: "paintbrush.pointed", size: 28, isActive: vm.activeImageTool == .brush, helpText: "\(vm.l10n.t("tool.brush")) (B)") { vm.activeImageTool = .brush }
                 StudioIconButton(systemImage: "eraser", size: 28, isActive: vm.activeImageTool == .eraser, helpText: "\(vm.l10n.t("tool.eraser")) (E)") { vm.activeImageTool = .eraser }
+                StudioIconButton(systemImage: "eyedropper", size: 28, isActive: vm.activeImageTool == .eyedropper, helpText: "\(vm.l10n.t("tool.eyedropper")) (I)") { vm.activeImageTool = .eyedropper }
                 StudioIconButton(systemImage: "crop", size: 28, isActive: vm.activeImageTool == .crop, helpText: "\(vm.l10n.t("tool.crop")) (C)") {
                     vm.cropRect = Rect2D(x: 0.1, y: 0.1, width: 0.8, height: 0.8)
                     vm.activeImageTool = .crop
                 }
-                StudioIconButton(systemImage: "textformat", size: 28, isActive: vm.activeImageTool == .text, helpText: vm.l10n.t("action.addTextLayer")) { vm.addTextLayer() }
+                StudioIconButton(systemImage: "circle.lefthalf.filled", size: 28, isActive: vm.activeImageTool == .maskBrush, helpText: "\(vm.l10n.t("tool.maskBrush")) (Q)") { vm.activeImageTool = .maskBrush }
+                StudioIconButton(systemImage: "textformat", size: 28, isActive: vm.activeImageTool == .text, helpText: "\(vm.l10n.t("action.addTextLayer")) (T)") { vm.addTextLayer() }
                 StudioIconButton(systemImage: "square.on.circle", size: 28, isActive: vm.activeImageTool == .shape, helpText: vm.l10n.t("action.addShapeLayer")) { vm.addShapeLayer() }
                 StudioIconButton(systemImage: "cube.transparent", size: 28, isActive: vm.activeImageTool == .model3D, helpText: vm.l10n.t("action.add3DLayer")) { vm.add3DLayer() }
-                StudioIconButton(systemImage: "slider.horizontal.3", size: 28, isActive: vm.activeImageTool == .maskBrush, helpText: vm.l10n.t("action.addAdjustmentLayer")) { vm.addAdjustmentLayer() }
+                StudioIconButton(systemImage: "slider.horizontal.3", size: 28, helpText: vm.l10n.t("action.addAdjustmentLayer")) { vm.addAdjustmentLayer() }
                 StudioIconButton(systemImage: "photo.badge.plus", size: 28, helpText: vm.l10n.t("action.importImage")) { vm.importImageOrRAWPanel() }
-                StudioIconButton(systemImage: "cube", size: 28, helpText: vm.l10n.t("action.import3D")) { vm.import3DModelPanel() }
                 StudioIconButton(systemImage: "person.crop.rectangle", size: 28, helpText: vm.l10n.t("action.visionCutout")) { vm.applyVisionCutoutToSelectedLayer() }
             }
 
@@ -315,6 +322,18 @@ struct ImageStudioView: View {
                     .help("\(vm.l10n.t("common.duplicate")) (⌘D)")
                 Button { vm.moveSelectedLayer(direction: 1) } label: { Image(systemName: "arrow.up") }.buttonStyle(.plain)
                 Button { vm.moveSelectedLayer(direction: -1) } label: { Image(systemName: "arrow.down") }.buttonStyle(.plain)
+                Menu {
+                    Button(vm.l10n.t("action.flipH")) { vm.flipSelectedLayer(horizontal: true) }
+                    Button(vm.l10n.t("action.flipV")) { vm.flipSelectedLayer(horizontal: false) }
+                    Button(vm.l10n.t("action.clearPaint")) { vm.clearSelectedLayerPaintStrokes() }
+                    Divider()
+                    Button(vm.l10n.t("action.flattenVisible")) { vm.flattenVisibleLayers() }
+                    Button(vm.l10n.t("action.import3D")) { vm.import3DModelPanel() }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
                 Button { vm.deleteSelectedLayer() } label: { Image(systemName: "trash") }.buttonStyle(.plain)
             }
             .padding(.horizontal, 12)
@@ -454,21 +473,23 @@ struct ImageStudioView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
-            if vm.activeImageTool == .brush || vm.activeImageTool == .eraser {
+            if vm.activeImageTool == .brush || vm.activeImageTool == .eraser || vm.activeImageTool == .maskBrush || vm.activeImageTool == .eyedropper {
                 Divider().frame(height: 16)
-                Text(vm.l10n.t("brush.size"))
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary)
-                Slider(value: $vm.brushSize, in: 4...160)
-                    .frame(width: 64)
-                    .controlSize(.small)
-                Text(vm.l10n.t("brush.hardness"))
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary)
-                Slider(value: $vm.brushHardness, in: 0.1...1.0)
-                    .frame(width: 52)
-                    .controlSize(.small)
-                if vm.activeImageTool == .brush {
+                if vm.activeImageTool != .eyedropper {
+                    Text(vm.l10n.t("brush.size"))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                    Slider(value: $vm.brushSize, in: 4...160)
+                        .frame(width: 64)
+                        .controlSize(.small)
+                    Text(vm.l10n.t("brush.hardness"))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                    Slider(value: $vm.brushHardness, in: 0.1...1.0)
+                        .frame(width: 52)
+                        .controlSize(.small)
+                }
+                if vm.activeImageTool == .brush || vm.activeImageTool == .eyedropper {
                     ColorPicker("", selection: Binding(
                         get: { swiftUIColor(from: vm.brushColor) },
                         set: { vm.brushColor = rgbaColor(from: $0) }

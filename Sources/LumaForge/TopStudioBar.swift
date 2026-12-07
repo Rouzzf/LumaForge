@@ -183,6 +183,15 @@ struct TopStudioBar: View {
                 }
 
                 StudioIconButton(
+                    systemImage: "photo.stack",
+                    size: 26,
+                    isActive: vm.showMediaBin,
+                    helpText: "\(vm.l10n.t("mediaBin.title")) (⌘B)"
+                ) {
+                    vm.showMediaBin.toggle()
+                }
+
+                StudioIconButton(
                     systemImage: "magnifyingglass",
                     size: 26,
                     helpText: "\(vm.l10n.t("menu.commandPalette")) (\(vm.keymap.shortcutHint(for: "commandPalette")))"

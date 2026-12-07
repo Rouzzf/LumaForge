@@ -385,5 +385,18 @@
   "align.bottom": "底部对齐",
   "quit.unsavedTitle": "有未保存的工程更改",
   "quit.unsavedMessage": "退出 LumaForge 前是否保存当前项目修改？",
-  "quit.dontSave": "不保存"
+  "quit.dontSave": "不保存",
+  "tool.eyedropper": "吸管取色",
+  "tool.maskBrush": "蒙版画笔",
+  "action.flipH": "水平翻转图层",
+  "action.flipV": "垂直翻转图层",
+  "action.flattenVisible": "拼合可见图层",
+  "action.clearPaint": "清除绘制与蒙版",
+  "action.exportSRT": "导出字幕 (.srt/.vtt)…",
+  "video.loop": "循环播放",
+  "audio.splitClip": "分割音频片段",
+  "mediaBin.title": "媒体库",
+  "mediaBin.insert": "插入当前工作台",
+  "mediaBin.purgeUnused": "清理未使用素材",
+  "mediaBin.empty": "暂未导入媒体文件，可直接拖放文件到窗口导入。"
 }

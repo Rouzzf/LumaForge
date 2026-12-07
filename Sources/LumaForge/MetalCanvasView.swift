@@ -5,6 +5,12 @@ import LumaRender
 @preconcurrency import MetalKit
 import SwiftUI
 
+enum CanvasCursorMode: Equatable {
+    case arrow
+    case crosshair
+    case eyedropper
+}
+
 struct MetalCanvasView: NSViewRepresentable {
     var ciImage: CIImage
     var beforeImage: CIImage? = nil
@@ -15,6 +21,8 @@ struct MetalCanvasView: NSViewRepresentable {
     var renderVersion: Int
     var docSize: CGSize = CGSize(width: 1920, height: 1080)
     var isPaintMode: Bool = false
+    var isTapOnlyMode: Bool = false
+    var cursorMode: CanvasCursorMode = .arrow
     var onZoomDelta: ((Double) -> Void)? = nil
     var onPanDelta: ((CGSize) -> Void)? = nil
     var onTapNormalized: ((CGPoint) -> Void)? = nil
@@ -53,6 +61,11 @@ struct MetalCanvasView: NSViewRepresentable {
         nsView.zoom = zoom
         nsView.pan = pan
         nsView.isPaintMode = isPaintMode
+        nsView.isTapOnlyMode = isTapOnlyMode
+        if nsView.cursorMode != cursorMode {
+            nsView.cursorMode = cursorMode
+            nsView.window?.invalidateCursorRects(for: nsView)
+        }
         nsView.onZoomDelta = onZoomDelta
         nsView.onPanDelta = onPanDelta
         nsView.onTapNormalized = onTapNormalized
@@ -78,6 +91,8 @@ struct MetalCanvasView: NSViewRepresentable {
         var zoom: Double = 1.0
         var pan: CGSize = .zero
         var isPaintMode: Bool = false
+        var isTapOnlyMode: Bool = false
+        var cursorMode: CanvasCursorMode = .arrow
 
         var onZoomDelta: ((Double) -> Void)?
         var onPanDelta: ((CGSize) -> Void)?
@@ -94,6 +109,15 @@ struct MetalCanvasView: NSViewRepresentable {
         private var isPanning = false
 
         override var acceptsFirstResponder: Bool { true }
+
+        override func resetCursorRects() {
+            super.resetCursorRects()
+            let cursor: NSCursor = switch cursorMode {
+            case .arrow: .arrow
+            case .crosshair, .eyedropper: .crosshair
+            }
+            addCursorRect(bounds, cursor: cursor)
+        }
 
         private func normalizedPoint(for viewPoint: NSPoint) -> CGPoint {
             let w = max(1, bounds.width)
@@ -114,10 +138,15 @@ struct MetalCanvasView: NSViewRepresentable {
             let cur = convert(event.locationInWindow, from: nil)
             lastPoint = cur
             isPanning = event.modifierFlags.contains(.option) || event.buttonNumber == 2
-            guard !isPanning else { return }
+            if isPanning {
+                NSCursor.closedHand.push()
+                return
+            }
 
             let norm = normalizedPoint(for: cur)
-            if isPaintMode {
+            if isTapOnlyMode {
+                onTapNormalized?(norm)
+            } else if isPaintMode {
                 onPaintBegin?(norm)
             } else {
                 onTapNormalized?(norm)
@@ -135,6 +164,8 @@ struct MetalCanvasView: NSViewRepresentable {
                     let delta = CGSize(width: cur.x - prev.x, height: cur.y - prev.y)
                     onPanDelta?(delta)
                 }
+            } else if isTapOnlyMode {
+                onTapNormalized?(normalizedPoint(for: cur))
             } else if isPaintMode {
                 onPaintMove?(normalizedPoint(for: cur))
             } else if let prev = lastPoint {
@@ -145,12 +176,12 @@ struct MetalCanvasView: NSViewRepresentable {
         }
 
         override func mouseUp(with event: NSEvent) {
-            if !isPanning {
-                if isPaintMode {
-                    onPaintEnd?()
-                } else {
-                    onDragEnd?()
-                }
+            if isPanning {
+                NSCursor.pop()
+            } else if isPaintMode {
+                onPaintEnd?()
+            } else if !isTapOnlyMode {
+                onDragEnd?()
             }
             lastPoint = nil
             isPanning = false

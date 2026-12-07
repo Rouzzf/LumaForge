@@ -385,5 +385,18 @@
   "align.bottom": "Align Bottom",
   "quit.unsavedTitle": "You have unsaved changes",
   "quit.unsavedMessage": "Do you want to save changes to your LumaForge project before quitting?",
-  "quit.dontSave": "Don't Save"
+  "quit.dontSave": "Don't Save",
+  "tool.eyedropper": "Eyedropper",
+  "tool.maskBrush": "Mask Brush",
+  "action.flipH": "Flip Horizontal",
+  "action.flipV": "Flip Vertical",
+  "action.flattenVisible": "Flatten Visible Layers",
+  "action.clearPaint": "Clear Paint / Mask",
+  "action.exportSRT": "Export Subtitles (.srt/.vtt)…",
+  "video.loop": "Loop Playback",
+  "audio.splitClip": "Split Audio Clip",
+  "mediaBin.title": "Media Bin",
+  "mediaBin.insert": "Insert",
+  "mediaBin.purgeUnused": "Purge Unused",
+  "mediaBin.empty": "No imported media assets yet. Drop files anywhere to import."
 }

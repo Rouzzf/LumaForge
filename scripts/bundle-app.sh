@@ -172,4 +172,8 @@ cat > "$CONTENTS/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
+if command -v codesign >/dev/null 2>&1; then
+    codesign --force --deep --sign - "$APP_DIR" 2>/dev/null || true
+fi
+
 echo "==> Bundled $APP_DIR"

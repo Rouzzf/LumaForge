@@ -78,6 +78,8 @@ struct LumaForgeMainApp: App {
                 Divider()
                 Button(vm.l10n.t("ai.copilot")) { vm.showAICopilot.toggle() }
                     .keyboardShortcut("i", modifiers: .command)
+                Button(vm.l10n.t("mediaBin.title")) { vm.showMediaBin.toggle() }
+                    .keyboardShortcut("b", modifiers: .command)
                 Button(vm.l10n.t("menu.commandPalette")) { vm.showCommandPalette = true }
                     .keyboardShortcut("k", modifiers: .command)
                 Button(vm.l10n.t("dev.console")) { vm.showDevConsole.toggle() }
@@ -105,6 +107,21 @@ struct LumaForgeMainApp: App {
 final class LumaAppDelegate: NSObject, NSApplicationDelegate {
     var shouldConfirmQuit: (() -> Bool)?
     var onSaveBeforeQuit: (() -> Void)?
+    private var keyMonitor: Any?
+
+    func installKeyMonitor(for vm: StudioViewModel) {
+        if keyMonitor != nil { return }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak vm] event in
+            guard let vm else { return event }
+            let code = event.keyCode
+            let chars = event.charactersIgnoringModifiers ?? ""
+            let rawFlags = event.modifierFlags.rawValue
+            let handled = MainActor.assumeIsolated {
+                vm.handleStudioKeyEvent(keyCode: code, chars: chars, modifierFlagsRaw: rawFlags)
+            }
+            return handled ? nil : event
+        }
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
@@ -243,11 +260,15 @@ struct StudioRootView: View {
         .sheet(isPresented: $vm.showShortcutsSheet) {
             ShortcutCheatSheetView(vm: vm)
         }
+        .sheet(isPresented: $vm.showMediaBin) {
+            MediaBinView(vm: vm)
+        }
         .onAppear {
             let model = vm
             if let delegate = NSApp.delegate as? LumaAppDelegate {
                 delegate.shouldConfirmQuit = { [weak model] in model?.hasUnsavedChanges ?? false }
                 delegate.onSaveBeforeQuit = { [weak model] in model?.saveProject() }
+                delegate.installKeyMonitor(for: model)
             }
         }
     }

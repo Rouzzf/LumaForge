@@ -187,6 +187,64 @@ public enum TimelineMath {
         }
         return true
     }
+
+    /// Formats seconds as a broadcast SMPTE timecode string `HH:MM:SS:FF`.
+    public static func formatSMPTE(seconds: Double, fps: Double) -> String {
+        let safeFPS = max(1, Int(fps.rounded()))
+        let totalFrames = max(0, Int(floor(max(0, seconds) * Double(safeFPS) + 0.0001)))
+        let ff = totalFrames % safeFPS
+        let totalSecs = totalFrames / safeFPS
+        let ss = totalSecs % 60
+        let mm = (totalSecs / 60) % 60
+        let hh = totalSecs / 3600
+        return String(format: "%02d:%02d:%02d:%02d", hh, mm, ss, ff)
+    }
+}
+
+public enum AudioClipMath {
+    public static func moveAudioClip(id clipID: UUID, toStartTime newStart: Double, in track: inout AudioTrack) {
+        guard let idx = track.clips.firstIndex(where: { $0.id == clipID }) else { return }
+        track.clips[idx].startTime = max(0, newStart)
+        track.clips.sort { $0.startTime < $1.startTime }
+    }
+
+    public static func trimAudioClip(id clipID: UUID, leadingDelta: Double, trailingDelta: Double, in track: inout AudioTrack) {
+        guard let idx = track.clips.firstIndex(where: { $0.id == clipID }) else { return }
+        var clip = track.clips[idx]
+        if abs(leadingDelta) > 0.0001 {
+            let maxLead = clip.duration - 0.15
+            let clamped = max(-clip.startTime, min(maxLead, leadingDelta))
+            let newStart = max(0, clip.startTime + clamped)
+            let actualDelta = newStart - clip.startTime
+            clip.startTime = newStart
+            clip.trimIn = max(0, clip.trimIn + actualDelta * max(0.1, clip.speed))
+            clip.duration = max(0.15, clip.duration - actualDelta)
+        }
+        if abs(trailingDelta) > 0.0001 {
+            clip.duration = max(0.15, clip.duration + trailingDelta)
+        }
+        track.clips[idx] = clip
+    }
+
+    @discardableResult
+    public static func splitAudioClip(id clipID: UUID, at time: Double, in track: inout AudioTrack) -> Bool {
+        guard let idx = track.clips.firstIndex(where: { $0.id == clipID }) else { return false }
+        let clip = track.clips[idx]
+        guard time > clip.startTime + 0.08 && time < clip.startTime + clip.duration - 0.08 else {
+            return false
+        }
+        let offset = time - clip.startTime
+        var left = clip
+        left.duration = offset
+        var right = clip
+        right.id = UUID()
+        right.startTime = time
+        right.duration = clip.duration - offset
+        right.trimIn = clip.trimIn + offset * max(0.1, clip.speed)
+        track.clips[idx] = left
+        track.clips.insert(right, at: idx + 1)
+        return true
+    }
 }
 
 public enum LayerAlignment: String, CaseIterable, Sendable {

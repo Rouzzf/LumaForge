@@ -204,6 +204,40 @@ public final class RenderEngine: @unchecked Sendable {
         return ciContext.createCGImage(ciImage, from: ciImage.extent, format: .RGBA8, colorSpace: targetSpace)
     }
 
+    /// Samples the rendered pixel RGBA color at a bottom-left normalized `[0, 1]` point on the canvas (Eyedropper tool).
+    public func sampleColor(
+        atNormalizedPoint normalizedPoint: CGPoint,
+        in document: ImageDocument,
+        project: LumaProject? = nil,
+        packageURL: URL? = nil,
+        time: Double = 0
+    ) -> ColorRGBA? {
+        let w = max(1, document.width)
+        let h = max(1, document.height)
+        let ci = render(document: document, project: project, packageURL: packageURL, time: time)
+        let nx = max(0, min(1, normalizedPoint.x))
+        let ny = max(0, min(1, normalizedPoint.y))
+        let px = min(w - 1, max(0, Int(floor(nx * CGFloat(w)))))
+        let py = min(h - 1, max(0, Int(floor(ny * CGFloat(h)))))
+
+        var pixel = [UInt8](repeating: 0, count: 4)
+        let cs = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        ciContext.render(
+            ci,
+            toBitmap: &pixel,
+            rowBytes: 4,
+            bounds: CGRect(x: px, y: py, width: 1, height: 1),
+            format: .RGBA8,
+            colorSpace: cs
+        )
+        return ColorRGBA(
+            r: Double(pixel[0]) / 255.0,
+            g: Double(pixel[1]) / 255.0,
+            b: Double(pixel[2]) / 255.0,
+            a: Double(pixel[3]) / 255.0
+        )
+    }
+
     public func exportImage(
         document: ImageDocument,
         project: LumaProject? = nil,
@@ -425,8 +459,8 @@ public final class RenderEngine: @unchecked Sendable {
             baseH = h
         }
 
-        let scaledW = baseW * CGFloat(max(0.1, layer.transform.scaleX))
-        let scaledH = baseH * CGFloat(max(0.1, layer.transform.scaleY))
+        let scaledW = baseW * CGFloat(max(0.1, abs(layer.transform.scaleX)))
+        let scaledH = baseH * CGFloat(max(0.1, abs(layer.transform.scaleY)))
         let cx = w * 0.5 + CGFloat(layer.transform.x)
         let cy = h * 0.5 + CGFloat(layer.transform.y)
         return CGRect(x: cx - scaledW * 0.5, y: cy - scaledH * 0.5, width: scaledW, height: scaledH)

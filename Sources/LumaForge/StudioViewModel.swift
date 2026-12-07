@@ -16,6 +16,7 @@ public enum ImageTool: String, CaseIterable, Sendable {
     case select
     case brush
     case eraser
+    case eyedropper
     case crop
     case text
     case shape
@@ -50,6 +51,7 @@ public final class StudioViewModel {
     public var showBeforeAfter = false
     public var showDevConsole = false
     public var showShortcutsSheet = false
+    public var showMediaBin = false
     public var statusMessage: String = ""
 
     // AI Copilot State
@@ -78,6 +80,7 @@ public final class StudioViewModel {
 
     // Audio Studio State
     public var selectedAudioTrackID: UUID?
+    public var selectedAudioClipID: UUID?
     public var audioPlayhead: Double = 0
     public var audioViewMode: Int = 0 // 0 = Waveform, 1 = Spectrogram
     public var audioBottomTab: Int = 0 // 0 = Piano Roll, 1 = Mixer & DSP
@@ -89,6 +92,7 @@ public final class StudioViewModel {
     public var selectedVideoClipIDs: Set<UUID> = []
     public var videoPlayhead: Double = 0
     public var isVideoPlaying: Bool = false
+    public var isVideoLoopEnabled: Bool = false
     public var isSnappingEnabled: Bool = true
     public var videoPreviewImage: CGImage?
     public var videoRenderVersion: Int = 0
@@ -107,6 +111,7 @@ public final class StudioViewModel {
     private var lastPlaybackWallTime: CFTimeInterval = 0
     private var playbackTickCount: Int = 0
     private var activePaintStrokeID: UUID?
+    private var isMaskPainting: Bool = false
     public var exportTask: Task<Void, Never>?
 
     public init(project: LumaProject = .makeStarterProject()) {
@@ -539,12 +544,17 @@ public final class StudioViewModel {
     }
 
     public func deleteSelectedLayer() {
-        guard let id = selectedLayerID else { return }
+        var ids = selectedLayerIDs
+        if ids.isEmpty, let id = selectedLayerID {
+            ids.insert(id)
+        }
+        guard !ids.isEmpty else { return }
         mutateProject(actionKey: "common.delete") { proj in
             let docIdx = proj.imageDocuments.firstIndex(where: { $0.id == proj.activeImageDocID }) ?? 0
             guard docIdx < proj.imageDocuments.count else { return }
-            proj.imageDocuments[docIdx].layers.removeAll { $0.id == id }
+            proj.imageDocuments[docIdx].layers.removeAll { ids.contains($0.id) }
         }
+        selectedLayerIDs.removeAll()
         selectedLayerID = activeImageDocument?.layers.last?.id
     }
 
@@ -635,12 +645,58 @@ public final class StudioViewModel {
             self?.audioPlayhead = 0
         }
         playbackTimer?.invalidate()
-        playbackTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
+        playbackTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, self.audioEngine.isPlaying else { return }
-                self.audioPlayhead += 1.0 / 30.0
+                if let hwClock = self.audioEngine.currentPlaybackSeconds {
+                    self.audioPlayhead = hwClock
+                }
             }
         }
+    }
+
+    public func moveAudioClip(clipID: UUID, toStartTime newStart: Double) {
+        mutateWithoutRecording { proj in
+            let docIdx = proj.audioDocuments.firstIndex(where: { $0.id == proj.activeAudioDocID }) ?? 0
+            for tIdx in proj.audioDocuments[docIdx].tracks.indices {
+                AudioClipMath.moveAudioClip(id: clipID, toStartTime: newStart, in: &proj.audioDocuments[docIdx].tracks[tIdx])
+            }
+        }
+    }
+
+    public func trimAudioClip(clipID: UUID, leadingDelta: Double, trailingDelta: Double) {
+        mutateWithoutRecording { proj in
+            let docIdx = proj.audioDocuments.firstIndex(where: { $0.id == proj.activeAudioDocID }) ?? 0
+            for tIdx in proj.audioDocuments[docIdx].tracks.indices {
+                AudioClipMath.trimAudioClip(id: clipID, leadingDelta: leadingDelta, trailingDelta: trailingDelta, in: &proj.audioDocuments[docIdx].tracks[tIdx])
+            }
+        }
+    }
+
+    public func splitSelectedAudioClipAtPlayhead() {
+        guard let clipID = selectedAudioClipID else { return }
+        let t = audioPlayhead
+        mutateProject(actionKey: "audio.splitClip") { proj in
+            let docIdx = proj.audioDocuments.firstIndex(where: { $0.id == proj.activeAudioDocID }) ?? 0
+            for tIdx in proj.audioDocuments[docIdx].tracks.indices {
+                if AudioClipMath.splitAudioClip(id: clipID, at: t, in: &proj.audioDocuments[docIdx].tracks[tIdx]) {
+                    return
+                }
+            }
+        }
+        refreshAudioWaveforms()
+    }
+
+    public func deleteSelectedAudioClip() {
+        guard let clipID = selectedAudioClipID else { return }
+        mutateProject(actionKey: "common.delete") { proj in
+            let docIdx = proj.audioDocuments.firstIndex(where: { $0.id == proj.activeAudioDocID }) ?? 0
+            for tIdx in proj.audioDocuments[docIdx].tracks.indices {
+                proj.audioDocuments[docIdx].tracks[tIdx].clips.removeAll { $0.id == clipID }
+            }
+        }
+        selectedAudioClipID = nil
+        refreshAudioWaveforms()
     }
 
     public func toggleAudioRecording() {
@@ -870,10 +926,29 @@ public final class StudioViewModel {
                 }
 
                 if self.videoPlayhead >= currentDoc.durationSeconds {
-                    self.videoPlayhead = 0
-                    self.isVideoPlaying = false
-                    self.playbackTimer?.invalidate()
-                    self.audioEngine.stopPlayback()
+                    if self.isVideoLoopEnabled {
+                        self.videoPlayhead = 0
+                        self.audioEngine.playStream(
+                            durationSeconds: currentDoc.durationSeconds,
+                            sampleRate: 48000,
+                            fromSeconds: 0,
+                            chunkRenderer: { [projSnapshot = self.project, pkgSnapshot = self.packageURL] chunkStart, chunkDuration in
+                                TimelineAudioMixer.shared.renderVideoTimelineChunk(
+                                    document: currentDoc,
+                                    project: projSnapshot,
+                                    packageURL: pkgSnapshot,
+                                    startTime: chunkStart,
+                                    chunkDuration: chunkDuration,
+                                    sampleRate: 48000
+                                )
+                            }
+                        )
+                    } else {
+                        self.videoPlayhead = 0
+                        self.isVideoPlaying = false
+                        self.playbackTimer?.invalidate()
+                        self.audioEngine.stopPlayback()
+                    }
                 }
                 self.refreshVideoPreview()
             }
@@ -1213,6 +1288,20 @@ public final class StudioViewModel {
 
     public func beginPaintStroke(normalizedPoint: CGPoint) {
         guard let id = selectedLayerID else { return }
+        if activeImageTool == .maskBrush {
+            isMaskPainting = true
+            beginInteractiveEdit(actionKey: "tool.maskBrush")
+            mutateWithoutRecording { proj in
+                updateLayerInProject(&proj, layerID: id) { layer in
+                    layer.mask.kind = .brush
+                    layer.mask.brushPoints.append(
+                        BrushStrokePoint(x: normalizedPoint.x, y: normalizedPoint.y, radius: brushSize * 0.5)
+                    )
+                }
+            }
+            return
+        }
+        isMaskPainting = false
         beginInteractiveEdit(actionKey: activeImageTool == .eraser ? "tool.eraser" : "tool.brush")
         let stroke = PaintStroke(
             points: [BrushStrokePoint(x: normalizedPoint.x, y: normalizedPoint.y, radius: brushSize * 0.5)],
@@ -1231,7 +1320,18 @@ public final class StudioViewModel {
     }
 
     public func appendPaintPoint(normalizedPoint: CGPoint) {
-        guard let id = selectedLayerID, let strokeID = activePaintStrokeID else { return }
+        guard let id = selectedLayerID else { return }
+        if isMaskPainting {
+            mutateWithoutRecording { proj in
+                updateLayerInProject(&proj, layerID: id) { layer in
+                    layer.mask.brushPoints.append(
+                        BrushStrokePoint(x: normalizedPoint.x, y: normalizedPoint.y, radius: brushSize * 0.5)
+                    )
+                }
+            }
+            return
+        }
+        guard let strokeID = activePaintStrokeID else { return }
         mutateWithoutRecording { proj in
             updateLayerInProject(&proj, layerID: id) { layer in
                 if let idx = layer.paintStrokes.firstIndex(where: { $0.id == strokeID }) {
@@ -1244,8 +1344,72 @@ public final class StudioViewModel {
     }
 
     public func endPaintStroke() {
+        isMaskPainting = false
         activePaintStrokeID = nil
         commitInteractiveEdit()
+    }
+
+    public func sampleCanvasColor(atNormalizedPoint pt: CGPoint) {
+        guard let doc = activeImageDocument,
+              let color = renderEngine.sampleColor(atNormalizedPoint: pt, in: doc, project: project, packageURL: packageURL, time: videoPlayhead) else {
+            return
+        }
+        brushColor = color
+        let r = Int((color.r * 255).rounded())
+        let g = Int((color.g * 255).rounded())
+        let b = Int((color.b * 255).rounded())
+        statusMessage = String(format: "Sampled #%02X%02X%02X", r, g, b)
+    }
+
+    public func flipSelectedLayer(horizontal: Bool) {
+        guard let id = selectedLayerID else { return }
+        mutateProject(actionKey: horizontal ? "action.flipH" : "action.flipV") { proj in
+            updateLayerInProject(&proj, layerID: id) { layer in
+                if horizontal {
+                    layer.transform.scaleX *= -1
+                } else {
+                    layer.transform.scaleY *= -1
+                }
+            }
+        }
+    }
+
+    public func clearSelectedLayerPaintStrokes() {
+        guard let id = selectedLayerID else { return }
+        mutateProject(actionKey: "action.clearPaint") { proj in
+            updateLayerInProject(&proj, layerID: id) { layer in
+                layer.paintStrokes.removeAll()
+                if layer.mask.kind == .brush {
+                    layer.mask.brushPoints.removeAll()
+                    layer.mask.kind = .none
+                }
+            }
+        }
+    }
+
+    public func flattenVisibleLayers() {
+        guard let doc = activeImageDocument,
+              let cg = renderEngine.renderCGImage(document: doc, project: project, packageURL: packageURL, time: videoPlayhead),
+              let pkg = try? ensureTemporaryPackageIfNeeded() else { return }
+        let tempPNG = FileManager.default.temporaryDirectory.appendingPathComponent("flattened-\(UUID().uuidString).png")
+        let rep = NSBitmapImageRep(cgImage: cg)
+        guard let pngData = rep.representation(using: .png, properties: [:]) else { return }
+        do {
+            try pngData.write(to: tempPNG, options: .atomic)
+            let entry = try ProjectPackageStore().importAsset(from: tempPNG, mediaKind: .image, into: pkg)
+            try? FileManager.default.removeItem(at: tempPNG)
+            let flatLayer = ImageLayer(name: "Flattened Image", kind: .raster, assetID: entry.id)
+            mutateProject(actionKey: "action.flattenVisible") { proj in
+                proj.assets.append(entry)
+                let docIdx = proj.imageDocuments.firstIndex(where: { $0.id == proj.activeImageDocID }) ?? 0
+                let hiddenLayers = proj.imageDocuments[docIdx].layers.filter { !$0.isVisible }
+                proj.imageDocuments[docIdx].layers = hiddenLayers + [flatLayer]
+            }
+            selectedLayerID = flatLayer.id
+            selectedLayerIDs = [flatLayer.id]
+        } catch {
+            statusMessage = error.localizedDescription
+        }
     }
 
     public func applyCanvasCrop() {
@@ -1425,6 +1589,18 @@ public final class StudioViewModel {
     }
 
     public func deleteSelectedVideoClip(ripple: Bool) {
+        if !ripple && selectedVideoClipIDs.count > 1 {
+            let batchIDs = selectedVideoClipIDs
+            mutateProject(actionKey: "common.delete") { proj in
+                let docIdx = proj.videoDocuments.firstIndex(where: { $0.id == proj.activeVideoDocID }) ?? 0
+                for tIdx in proj.videoDocuments[docIdx].tracks.indices where !proj.videoDocuments[docIdx].tracks[tIdx].isLocked {
+                    proj.videoDocuments[docIdx].tracks[tIdx].clips.removeAll { batchIDs.contains($0.id) }
+                }
+            }
+            selectedVideoClipIDs.removeAll()
+            selectedVideoClipID = activeVideoDocument?.tracks.first?.clips.first?.id
+            return
+        }
         guard let clipID = selectedVideoClipID else { return }
         mutateProject(actionKey: ripple ? "video.rippleDelete" : "common.delete") { proj in
             let docIdx = proj.videoDocuments.firstIndex(where: { $0.id == proj.activeVideoDocID }) ?? 0
@@ -1438,7 +1614,32 @@ public final class StudioViewModel {
                 }
             }
         }
+        selectedVideoClipIDs.remove(clipID)
         selectedVideoClipID = activeVideoDocument?.tracks.first?.clips.first?.id
+    }
+
+    public func exportSubtitlesPanel() {
+        guard let doc = activeVideoDocument, !doc.subtitles.isEmpty else { return }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "\(doc.name).srt"
+        panel.allowedContentTypes = [.plainText]
+        if panel.runModal() == .OK, let url = panel.url {
+            let ext = url.pathExtension.lowercased()
+            let content = ext == "vtt" ? SubtitleCodec.serializeVTT(doc.subtitles) : SubtitleCodec.serializeSRT(doc.subtitles)
+            do {
+                try content.write(to: url, atomically: true, encoding: .utf8)
+                statusMessage = "\(l10n.t("export.success")): \(url.lastPathComponent)"
+            } catch {
+                statusMessage = error.localizedDescription
+            }
+        }
+    }
+
+    public func deleteSubtitleCue(id: UUID) {
+        mutateProject(actionKey: "video.subtitles") { proj in
+            let idx = proj.videoDocuments.firstIndex(where: { $0.id == proj.activeVideoDocID }) ?? 0
+            proj.videoDocuments[idx].subtitles.removeAll { $0.id == id }
+        }
     }
 
     public func addVideoTrack(kind: TimelineTrackKind) {
@@ -1848,6 +2049,292 @@ public final class StudioViewModel {
             }
             selectedAudioTrackID = track.id
             refreshAudioWaveforms()
+        }
+    }
+
+    public func resizeActiveImageCanvas(width: Int, height: Int) {
+        let w = max(16, min(8192, width))
+        let h = max(16, min(8192, height))
+        mutateProject(actionKey: "tool.crop") { proj in
+            let docIdx = proj.imageDocuments.firstIndex(where: { $0.id == proj.activeImageDocID }) ?? 0
+            guard docIdx < proj.imageDocuments.count else { return }
+            proj.imageDocuments[docIdx].width = w
+            proj.imageDocuments[docIdx].height = h
+        }
+    }
+
+    public func insertAssetIntoActiveStudio(_ entry: AssetEntry) {
+        switch entry.mediaKind {
+        case .image, .rawImage:
+            let layer = ImageLayer(
+                name: entry.originalFilename,
+                kind: entry.mediaKind == .rawImage ? .rawImage : .raster,
+                assetID: entry.id,
+                rawSettings: entry.mediaKind == .rawImage ? RAWDevelopSettings() : nil
+            )
+            mutateProject(actionKey: "action.importImage") { proj in
+                let docIdx = proj.imageDocuments.firstIndex(where: { $0.id == proj.activeImageDocID }) ?? 0
+                proj.imageDocuments[docIdx].layers.append(layer)
+            }
+            project.activeMode = .image
+            selectedLayerID = layer.id
+
+        case .model3D:
+            let layer = ImageLayer(
+                name: entry.originalFilename,
+                kind: .model3D,
+                model3DSpec: Model3DSpec(assetID: entry.id)
+            )
+            mutateProject(actionKey: "action.import3D") { proj in
+                let docIdx = proj.imageDocuments.firstIndex(where: { $0.id == proj.activeImageDocID }) ?? 0
+                proj.imageDocuments[docIdx].layers.append(layer)
+            }
+            project.activeMode = .image
+            selectedLayerID = layer.id
+
+        case .audio:
+            if project.activeMode == .audio {
+                let dur = entry.durationSeconds ?? 5.0
+                let clip = AudioClip(name: entry.originalFilename, assetID: entry.id, startTime: audioPlayhead, duration: dur)
+                let track = AudioTrack(name: entry.originalFilename, kind: .audio, clips: [clip])
+                mutateProject(actionKey: "action.addAudioTrack") { proj in
+                    let idx = proj.audioDocuments.firstIndex(where: { $0.id == proj.activeAudioDocID }) ?? 0
+                    proj.audioDocuments[idx].tracks.append(track)
+                }
+                selectedAudioTrackID = track.id
+                selectedAudioClipID = clip.id
+                refreshAudioWaveforms()
+            } else {
+                let dur = entry.durationSeconds ?? 5.0
+                let clip = VideoClip(name: entry.originalFilename, sourceKind: .audioAsset(entry.id), startTime: videoPlayhead, duration: dur)
+                mutateProject(actionKey: "video.importMedia") { proj in
+                    let idx = proj.videoDocuments.firstIndex(where: { $0.id == proj.activeVideoDocID }) ?? 0
+                    if let aIdx = proj.videoDocuments[idx].tracks.firstIndex(where: { $0.kind == .audio }) {
+                        proj.videoDocuments[idx].tracks[aIdx].clips.append(clip)
+                    } else {
+                        proj.videoDocuments[idx].tracks.append(TimelineTrack(name: "A1", kind: .audio, clips: [clip]))
+                    }
+                }
+                project.activeMode = .video
+                selectedVideoClipID = clip.id
+            }
+
+        case .video:
+            let dur = entry.durationSeconds ?? 5.0
+            let clip = VideoClip(name: entry.originalFilename, sourceKind: .videoAsset(entry.id), startTime: videoPlayhead, duration: dur)
+            mutateProject(actionKey: "video.importMedia") { proj in
+                let idx = proj.videoDocuments.firstIndex(where: { $0.id == proj.activeVideoDocID }) ?? 0
+                if let vIdx = proj.videoDocuments[idx].tracks.firstIndex(where: { $0.kind == .video }) {
+                    proj.videoDocuments[idx].tracks[vIdx].clips.append(clip)
+                } else {
+                    proj.videoDocuments[idx].tracks.append(TimelineTrack(name: "V1", kind: .video, clips: [clip]))
+                }
+            }
+            project.activeMode = .video
+            selectedVideoClipID = clip.id
+            refreshClipThumbnails(for: clip)
+
+        case .lut:
+            if let id = selectedLayerID {
+                mutateProject(actionKey: "color.loadLUT") { proj in
+                    updateLayerInProject(&proj, layerID: id) { $0.colorAdjustments.lutAssetID = entry.id }
+                }
+            }
+
+        default:
+            statusMessage = entry.originalFilename
+        }
+    }
+
+    @discardableResult
+    public func purgeUnusedAssets() -> Int {
+        var used = Set<UUID>()
+        func collectLayers(_ layers: [ImageLayer]) {
+            for layer in layers {
+                if let id = layer.assetID { used.insert(id) }
+                if let mID = layer.model3DSpec?.assetID { used.insert(mID) }
+                if let lID = layer.colorAdjustments.lutAssetID { used.insert(lID) }
+                collectLayers(layer.children)
+            }
+        }
+        for doc in project.imageDocuments {
+            collectLayers(doc.layers)
+        }
+        for doc in project.audioDocuments {
+            for track in doc.tracks {
+                if let sf = track.soundFontAssetID { used.insert(sf) }
+                for clip in track.clips { used.insert(clip.assetID) }
+            }
+        }
+        for doc in project.videoDocuments {
+            for track in doc.tracks {
+                for clip in track.clips {
+                    if let lID = clip.colorAdjustments.lutAssetID { used.insert(lID) }
+                    switch clip.sourceKind {
+                    case .videoAsset(let id), .audioAsset(let id):
+                        used.insert(id)
+                    case .model3D(let spec):
+                        if let mID = spec.assetID { used.insert(mID) }
+                    default:
+                        break
+                    }
+                }
+            }
+        }
+        let before = project.assets.count
+        let removedCount = project.assets.filter { !used.contains($0.id) }.count
+        guard removedCount > 0 else { return 0 }
+        mutateProject(actionKey: "mediaBin.purgeUnused") { proj in
+            proj.assets.removeAll { !used.contains($0.id) }
+        }
+        statusMessage = "Removed \(before - project.assets.count) unused assets"
+        return removedCount
+    }
+
+    /// Global studio single-key & zoom shortcut dispatcher (ignores text fields so typing is never intercepted).
+    public func handleStudioKeyEvent(keyCode: UInt16, chars rawChars: String, modifierFlagsRaw: UInt) -> Bool {
+        if let responder = NSApp.keyWindow?.firstResponder, responder is NSTextView {
+            if keyCode == 53 && editingTextInline {
+                editingTextInline = false
+                return true
+            }
+            return false
+        }
+
+        let flags = NSEvent.ModifierFlags(rawValue: modifierFlagsRaw)
+        let mods = flags.intersection([.command, .option, .control])
+        let hasShift = flags.contains(.shift)
+        let chars = rawChars.lowercased()
+
+        // Zoom shortcuts: Cmd+Plus / Cmd+Equal / Cmd+Minus / Cmd+0
+        if mods == .command {
+            switch chars {
+            case "=", "+":
+                if project.activeMode == .image {
+                    canvasZoom = min(4.0, canvasZoom + 0.15)
+                } else if project.activeMode == .video {
+                    timelineZoom = min(160.0, timelineZoom + 15.0)
+                }
+                return true
+            case "-":
+                if project.activeMode == .image {
+                    canvasZoom = max(0.2, canvasZoom - 0.15)
+                } else if project.activeMode == .video {
+                    timelineZoom = max(30.0, timelineZoom - 15.0)
+                }
+                return true
+            case "0":
+                if project.activeMode == .image {
+                    canvasZoom = 1.0
+                    canvasPan = .zero
+                } else if project.activeMode == .video {
+                    timelineZoom = 70.0
+                }
+                return true
+            default:
+                return false
+            }
+        }
+
+        guard mods.isEmpty else { return false }
+
+        // Escape cancels active modal/subtool cleanly
+        if keyCode == 53 {
+            if editingTextInline { editingTextInline = false; return true }
+            if showMediaBin { showMediaBin = false; return true }
+            if showAICopilot { showAICopilot = false; return true }
+            if project.activeMode == .image && activeImageTool != .select {
+                activeImageTool = .select
+                return true
+            }
+            return false
+        }
+
+        // Space toggles playback in Video & Audio Studios
+        if keyCode == 49 {
+            if project.activeMode == .video {
+                toggleVideoPlayback()
+                return true
+            } else if project.activeMode == .audio {
+                toggleAudioPlayback()
+                return true
+            }
+        }
+
+        // Backspace / Forward Delete removes active selection
+        if keyCode == 51 || keyCode == 117 {
+            switch project.activeMode {
+            case .image:
+                deleteSelectedLayer()
+                return true
+            case .video:
+                deleteSelectedVideoClip(ripple: hasShift)
+                return true
+            case .audio:
+                if selectedAudioClipID != nil {
+                    deleteSelectedAudioClip()
+                } else if let trackID = selectedAudioTrackID {
+                    deleteAudioTrack(id: trackID)
+                }
+                return true
+            }
+        }
+
+        switch project.activeMode {
+        case .image:
+            switch chars {
+            case "v": activeImageTool = .select; return true
+            case "b": activeImageTool = .brush; return true
+            case "e": activeImageTool = .eraser; return true
+            case "i": activeImageTool = .eyedropper; return true
+            case "c":
+                cropRect = Rect2D(x: 0.1, y: 0.1, width: 0.8, height: 0.8)
+                activeImageTool = .crop
+                return true
+            case "q": activeImageTool = .maskBrush; return true
+            case "t": addTextLayer(); return true
+            case "[":
+                brushSize = max(4, brushSize - 6)
+                return true
+            case "]":
+                brushSize = min(160, brushSize + 6)
+                return true
+            default:
+                return false
+            }
+
+        case .video:
+            switch keyCode {
+            case 123: // Left Arrow: -1 frame
+                let fps = max(12.0, activeVideoDocument?.fps ?? 30.0)
+                scrubVideo(to: videoPlayhead - 1.0 / fps)
+                return true
+            case 124: // Right Arrow: +1 frame
+                let fps = max(12.0, activeVideoDocument?.fps ?? 30.0)
+                scrubVideo(to: videoPlayhead + 1.0 / fps)
+                return true
+            default:
+                break
+            }
+            switch chars {
+            case "j": shuttleVideo(stepSeconds: -1.0); return true
+            case "k":
+                if isVideoPlaying { toggleVideoPlayback() }
+                return true
+            case "l": shuttleVideo(stepSeconds: 1.0); return true
+            case "b": splitSelectedVideoClipAtPlayhead(); return true
+            case "n": isSnappingEnabled.toggle(); return true
+            case "m": addMarkerAtPlayhead(); return true
+            default: return false
+            }
+
+        case .audio:
+            switch chars {
+            case "r": toggleAudioRecording(); return true
+            case "a": showAudioAutomation.toggle(); return true
+            case "b": splitSelectedAudioClipAtPlayhead(); return true
+            default: return false
+            }
         }
     }
 

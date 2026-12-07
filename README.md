@@ -1,51 +1,66 @@
 # LumaForge
 
-**LumaForge** is an open-source, lightweight, native macOS creative studio unifying **Image Editing + Audio/DAW Production + Video Editing** in a single GPU-accelerated application.
+**LumaForge** is an open-source, lightweight, native macOS creative production suite unifying **Image Editing + Audio/DAW Production + Video Editing + AI Copilot** in a single Metal GPU-accelerated app.
 
-**LumaForge** 是一款开源、轻量、原生的 macOS 创作工作室，将 **图片编辑 + 音频制作/基础 DAW + 视频剪辑** 融为一体，共用同一套 Metal GPU 渲染引擎、开放式 `.luma` 工程目录、统一撤销总线与多语言插件体系。
+**LumaForge** 是一款开源、轻量、原生的 macOS 创作生产力套件，将 **图片精修 + 音频/DAW 工作站 + 多轨视频剪辑 + 本地 AI 助手** 融为一体，全链路采用 Swift 6 + Metal GPU + AVFoundation 构建，开放式 `.luma` 目录工程格式与全局可撤销事务体系贯穿三大工作台。
 
 ---
 
-## Key Features / 核心特性
+## Key Capabilities / 核心生产能力
 
-- **Tri-Studio Workflow (三工作台融合)**: Switch seamlessly between **Image** (`⌘1`), **Audio** (`⌘2`), and **Video** (`⌘3`) with live cross-modal nesting (`Image -> Video`, `Audio -> Video`, `Video Frame -> Image`, `Video Audio -> Audio`).
-- **Image Studio**: Unlimited layers, groups, adjustment layers, 24 Photoshop-compatible blend modes, 5 mask types, 10-control color grading + `.cube` 3D LUTs, 30 GPU effects, Vision one-click foreground cutout, **Camera RAW** (`CIRAWFilter`), and **2.5D/3D** layers (`.usdz`/`.obj` + built-in primitives via SceneKit + Metal).
-- **Audio & Basic DAW Studio**: Multi-track timeline with waveform & FFT spectrogram (`vDSP`), live microphone recording, built-in Signal Generator, **Piano Roll MIDI editor** with built-in polyphonic synthesizer (`piano`, `synthPad`, `bass`, `drumKit`) + SoundFont/AUv3 support, and **12 DSP effects** + LUFS loudness normalization.
-- **Video Studio**: Multi-track nonlinear timeline, real-time compositing, 15 GPU transitions, speed control, `.srt`/`.vtt` subtitles, nested Image & Audio documents, and hardware-accelerated H.264 / HEVC / ProRes export (`AVAssetWriter`).
-- **Command Palette (`⌘K`) & Progressive UI**: Fuzzy search across actions, effects, plugins, and live **English / 简体中文** language switching.
-- **4-Tier Extensibility**: Open `.luma` folder format, runtime-compiled `.metal` shader plugins, sandboxed `JavaScriptCore` script plugins, native `AUv3` audio plugins, and a built-in **MCP Server** (`--mcp-server`).
+- **Tri-Studio Architecture (`⌘1` / `⌘2` / `⌘3`)**:
+  - Live cross-modal nesting (`Image -> Video`, `Audio -> Video`, `Video Frame -> Image`, `Video Audio -> Audio`).
+  - Unified **Media Bin (`⌘B`)** with asset inspection, one-click studio insertion, Finder reveal, and unused-asset cleanup.
+- **Image Studio**:
+  - Non-destructive multi-layer stack with **Figma-style multi-selection & 6-way alignment**, `24` blend modes, transform handles, horizontal/vertical flip, **O(1) incremental Paint Brush & Eraser**, **Eyedropper (`I`)**, **Mask Brush (`Q`)**, non-destructive **Canvas Crop (`C`)**, Layer Flattening, Camera RAW (`CIRAWFilter`), 3D `.usdz`/`.obj` layers (`SceneKit`), `.cube` 3D LUTs, `30` Metal/CoreImage effects, and Vision one-click cutout.
+- **Audio & DAW Studio**:
+  - Multi-track waveform & FFT spectrogram (`vDSP`), **hardware-clock playhead**, interactive **draggable/trimmable/splittable audio clips**, **Volume Automation envelope curve**, microphone recording, Piano Roll MIDI editor (`piano`, `synthPad`, `bass`, `drumKit`), `12` DSP effects + AUv3 instantiation, and LUFS loudness export.
+- **Video Studio**:
+  - `AVAssetReader` hardware sequential decoding + **720p H.264 Proxy transcoding & playback toggle**, embedded `.mp4` audio mixing synced to hardware audio clock, `180`-frame async prefetch pipeline, `5`-channel **Eased Keyframe Animation** with timeline-draggable diamonds & Bézier curve preview, filmstrip clip thumbnails, SMPTE `HH:MM:SS:FF` timecode, loop playback, full `.srt`/`.vtt` subtitle editing & export, and cancellable H.264/HEVC/ProRes/GIF/FCPXML export.
+- **Reliability & Extensibility**:
+  - Background atomic crash recovery snapshots with startup restore banner, native macOS unsaved-changes quit confirmation, bilingual **English / 简体中文** live toggle, `.metal` compute shader + JavaScriptCore plugins, and headless `--mcp-server` JSON-RPC 2.0 interface.
 
-## Keyboard Shortcuts / 常用快捷键
+---
 
-| Shortcut | Action |
-| :--- | :--- |
-| `⌘1` / `⌘2` / `⌘3` | Switch Image / Audio / Video Studio |
-| `⌘K` | Open Command Palette (命令面板) |
-| `⌘Z` / `⇧⌘Z` | Undo / Redo |
-| `⌘S` / `⇧⌘S` | Save / Save As `.luma` package |
-| `⌘E` | Export current studio output |
-| `Space` | Play / Pause (Audio & Video) |
-| `V` / `T` / `C` / `B` | Select / Text / Crop / Split Blade |
+## Keyboard Shortcuts / 快捷键速查
 
-## Build & Run / 构建与运行
+| Shortcut | Scope | Action |
+| :--- | :--- | :--- |
+| `⌘1` / `⌘2` / `⌘3` | Global | Switch Image / Audio / Video Studio |
+| `⌘K` / `⌘B` / `⌘I` | Global | Command Palette / Media Bin / AI Copilot |
+| `⌘Z` / `⇧⌘Z` | Global | Undo / Redo |
+| `⌘S` / `⇧⌘S` / `⌘E` | Global | Save / Save As / Export |
+| `⌘+` / `⌘-` / `⌘0` | Global | Zoom In / Zoom Out / Reset Fit |
+| `Space` | Audio & Video | Play / Pause |
+| `Delete` / `⇧+Delete` | All Studios | Delete Selection / Ripple Delete (Video) |
+| `V` / `B` / `E` / `I` / `C` / `Q` / `T` | Image Studio | Select / Brush / Eraser / Eyedropper / Crop / Mask Brush / Text |
+| `[` / `]` | Image Studio | Decrease / Increase Brush Size |
+| `J` / `K` / `L` / `←` / `→` | Video Studio | Shuttle -1s / Pause / Shuttle +1s / Frame Step |
+| `B` / `N` / `M` | Video Studio | Split Clip / Toggle Magnetic Snap / Add Marker |
+| `R` / `A` / `B` | Audio Studio | Record / Toggle Volume Automation / Split Audio Clip |
+
+---
+
+## Build, Test & Package / 构建与打包
 
 Requirements: macOS 14.0+ (Apple Silicon recommended), Xcode 16+ / Swift 6+.
 
 ```bash
-# Build & run tests
+# Build & run all 12 test suites
 swift build
 swift test
 
-# Run directly
-swift run LumaForge
+# Package standalone LumaForge.app (dist/LumaForge.app)
+./scripts/bundle-app.sh release
 
-# Bundle standalone .app into dist/LumaForge.app
-./scripts/bundle-app.sh
-open dist/LumaForge.app
+# Build distributable drag-and-drop DMG (dist/LumaForge-macOS.dmg)
+./scripts/build-dmg.sh
 
-# Run headless MCP Server (for Claude / Cursor / Antigravity)
+# Run built-in MCP Server over stdio
 ./dist/LumaForge.app/Contents/MacOS/LumaForge --mcp-server
 ```
+
+---
 
 ## License
 

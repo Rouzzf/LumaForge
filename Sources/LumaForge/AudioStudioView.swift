@@ -189,6 +189,15 @@ struct AudioStudioView: View {
             .fixedSize()
 
             StudioIconButton(
+                systemImage: "scissors",
+                size: 26,
+                helpText: "\(vm.l10n.t("audio.splitClip")) (B)"
+            ) {
+                vm.splitSelectedAudioClipAtPlayhead()
+            }
+            .disabled(vm.selectedAudioClipID == nil)
+
+            StudioIconButton(
                 systemImage: "film.stack",
                 size: 26,
                 helpText: vm.l10n.t("action.sendAudioToVideo")
@@ -273,6 +282,37 @@ struct AudioStudioView: View {
                                         WaveformCanvas(peaks: vm.waveformCache[track.id]?.peaks ?? [], tint: track.kind == .midi ? .purple : .cyan)
                                     } else {
                                         SpectrogramCanvas(columns: vm.waveformCache[track.id]?.spectrogramColumns ?? [])
+                                    }
+
+                                    // Interactive Audio Clips on Track Lane
+                                    if !vm.showAudioAutomation {
+                                        ForEach(track.clips) { clip in
+                                            InteractiveAudioClipBlock(
+                                                clip: clip,
+                                                duration: max(1.0, doc.durationSeconds),
+                                                laneSize: geo.size,
+                                                isSelected: vm.selectedAudioClipID == clip.id,
+                                                onSelect: {
+                                                    vm.selectedAudioTrackID = track.id
+                                                    vm.selectedAudioClipID = clip.id
+                                                },
+                                                onDragStart: { vm.beginInteractiveEdit(actionKey: "menu.edit") },
+                                                onMoveStart: { newStart in vm.moveAudioClip(clipID: clip.id, toStartTime: newStart) },
+                                                onTrim: { leadDelta, trailDelta in vm.trimAudioClip(clipID: clip.id, leadingDelta: leadDelta, trailingDelta: trailDelta) },
+                                                onDragEnd: {
+                                                    vm.commitInteractiveEdit()
+                                                    vm.refreshAudioWaveforms()
+                                                },
+                                                onSplit: {
+                                                    vm.selectedAudioClipID = clip.id
+                                                    vm.splitSelectedAudioClipAtPlayhead()
+                                                },
+                                                onDelete: {
+                                                    vm.selectedAudioClipID = clip.id
+                                                    vm.deleteSelectedAudioClip()
+                                                }
+                                            )
+                                        }
                                     }
 
                                     // Markers on Audio Lane
@@ -566,6 +606,123 @@ private struct VUMeterBar: View {
             }
         }
         .frame(height: 5)
+    }
+}
+
+private struct InteractiveAudioClipBlock: View {
+    let clip: AudioClip
+    let duration: Double
+    let laneSize: CGSize
+    let isSelected: Bool
+    let onSelect: () -> Void
+    let onDragStart: () -> Void
+    let onMoveStart: (Double) -> Void
+    let onTrim: (Double, Double) -> Void
+    let onDragEnd: () -> Void
+    let onSplit: () -> Void
+    let onDelete: () -> Void
+
+    @State private var baseStart: Double?
+    @State private var lastTrimX: CGFloat = 0
+
+    var body: some View {
+        let pxPerSec = laneSize.width / max(1.0, duration)
+        let clipX = CGFloat(clip.startTime) * pxPerSec
+        let clipW = max(24, CGFloat(clip.duration) * pxPerSec)
+
+        HStack(spacing: 0) {
+            if isSelected {
+                Rectangle()
+                    .fill(Color.white.opacity(0.85))
+                    .frame(width: 5, height: laneSize.height - 20)
+                    .gesture(
+                        DragGesture()
+                            .onChanged { val in
+                                if baseStart == nil {
+                                    baseStart = clip.startTime
+                                    lastTrimX = 0
+                                    onDragStart()
+                                }
+                                let deltaSec = Double(val.translation.width - lastTrimX) / max(1, pxPerSec)
+                                lastTrimX = val.translation.width
+                                onTrim(deltaSec, 0)
+                            }
+                            .onEnded { _ in
+                                baseStart = nil
+                                lastTrimX = 0
+                                onDragEnd()
+                            }
+                    )
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(clip.name)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Text(String(format: "%.1fs", clip.duration))
+                    .font(.system(size: 8.5, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.75))
+            }
+            .padding(.horizontal, 6)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .padding(.top, 5)
+
+            if isSelected {
+                Rectangle()
+                    .fill(Color.white.opacity(0.85))
+                    .frame(width: 5, height: laneSize.height - 20)
+                    .gesture(
+                        DragGesture()
+                            .onChanged { val in
+                                if baseStart == nil {
+                                    baseStart = clip.startTime
+                                    lastTrimX = 0
+                                    onDragStart()
+                                }
+                                let deltaSec = Double(val.translation.width - lastTrimX) / max(1, pxPerSec)
+                                lastTrimX = val.translation.width
+                                onTrim(0, deltaSec)
+                            }
+                            .onEnded { _ in
+                                baseStart = nil
+                                lastTrimX = 0
+                                onDragEnd()
+                            }
+                    )
+            }
+        }
+        .frame(width: clipW, height: laneSize.height - 14)
+        .background(
+            RoundedRectangle(cornerRadius: 6)
+                .fill(Color.teal.opacity(isSelected ? 0.42 : 0.25))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 6)
+                .stroke(isSelected ? Color.white : Color.teal.opacity(0.7), lineWidth: isSelected ? 1.8 : 1)
+        )
+        .offset(x: clipX, y: 0)
+        .onTapGesture { onSelect() }
+        .gesture(
+            DragGesture()
+                .onChanged { val in
+                    if baseStart == nil {
+                        onSelect()
+                        baseStart = clip.startTime
+                        onDragStart()
+                    }
+                    let deltaSec = Double(val.translation.width) / max(1, pxPerSec)
+                    onMoveStart((baseStart ?? clip.startTime) + deltaSec)
+                }
+                .onEnded { _ in
+                    baseStart = nil
+                    onDragEnd()
+                }
+        )
+        .contextMenu {
+            Button("Split (B)", action: onSplit)
+            Button("Delete", role: .destructive, action: onDelete)
+        }
     }
 }
 
