@@ -1,6 +1,7 @@
 import AppKit
 @preconcurrency import CoreImage
 import Foundation
+import LumaAI
 import LumaAudio
 import LumaCore
 import LumaLocalization
@@ -31,11 +32,23 @@ public final class StudioViewModel {
     public let pluginManager = PluginManager.shared
     public let videoExporter = VideoExporter()
 
-    // UI State
+    // UI & Persona State
+    public var persona: WorkspacePersona = .designer
+    public var keymap: KeymapProfile = .lumaStandard
+    public var appearance: AppearanceMode = .dark
     public var showCommandPalette = false
     public var showExportSheet = false
     public var showPluginManager = false
+    public var showAICopilot = false
+    public var showTemplateSheet = false
+    public var showBeforeAfter = false
+    public var showDevConsole = false
     public var statusMessage: String = ""
+
+    // AI Copilot State
+    public var aiSettings: AIProviderSettings = .load()
+    public var aiMessages: [AIChatMessage] = []
+    public var isAIWorking: Bool = false
 
     // Image Studio State
     public var activeImageTool: ImageTool = .select
@@ -217,6 +230,20 @@ public final class StudioViewModel {
     public func currentImageCI() -> CIImage {
         guard let doc = activeImageDocument else {
             return CIImage(color: .black).cropped(to: CGRect(x: 0, y: 0, width: 1920, height: 1080))
+        }
+        return renderEngine.render(document: doc, project: project, packageURL: packageURL, time: videoPlayhead)
+    }
+
+    public func ungradedImageCI() -> CIImage {
+        guard var doc = activeImageDocument else {
+            return currentImageCI()
+        }
+        doc.layers = doc.layers.compactMap { layer in
+            if layer.kind == .adjustment { return nil }
+            var copy = layer
+            copy.colorAdjustments = .neutral
+            copy.effects = []
+            return copy
         }
         return renderEngine.render(document: doc, project: project, packageURL: packageURL, time: videoPlayhead)
     }
@@ -616,12 +643,19 @@ public final class StudioViewModel {
 
     public func importVideoOrAudioToTimelinePanel() {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.movie, .mpeg4Movie, .quickTimeMovie, .audio, .mp3, .wav]
-        if panel.runModal() == .OK, let url = panel.url {
+        panel.allowedContentTypes = [
+            .movie, .mpeg4Movie, .quickTimeMovie, .audio, .mp3, .wav, .aiff,
+            UTType(filenameExtension: "mkv") ?? .movie,
+            UTType(filenameExtension: "webm") ?? .movie,
+            UTType(filenameExtension: "mxf") ?? .movie,
+            UTType(filenameExtension: "flac") ?? .audio
+        ]
+        if panel.runModal() == .OK, let rawURL = panel.url {
             Task {
                 do {
+                    let url = FFmpegBridge.remuxToMP4IfNeeded(sourceURL: rawURL)
                     let pkg = try ensureTemporaryPackageIfNeeded()
-                    let isAudioOnly = ["wav", "mp3", "m4a", "aiff", "flac"].contains(url.pathExtension.lowercased())
+                    let isAudioOnly = ["wav", "mp3", "m4a", "aiff", "flac", "caf", "ogg"].contains(url.pathExtension.lowercased())
                     let info = await VideoMediaStore.shared.probe(url: url)
                     var entry = try ProjectPackageStore().importAsset(from: url, mediaKind: isAudioOnly ? .audio : .video, into: pkg)
                     entry.durationSeconds = info.durationSeconds
@@ -801,7 +835,235 @@ public final class StudioViewModel {
         case "video.captureFrameToImage": captureVideoFrameToImageStudio()
         case "app.toggleLanguage": l10n.toggleLanguage()
         case "app.openPlugins": showPluginManager = true
+        case "app.cycleTheme": cycleAppearance()
+        case "file.templates": showTemplateSheet = true
+        case "view.beforeAfter": showBeforeAfter.toggle()
+        case "ai.openCopilot": showAICopilot.toggle()
+        case "ai.autoColor": runAIAutoColor()
+        case "ai.removeSilence": runAIRemoveSilence()
+        case "ai.detectBeats": runAIDetectBeats()
+        case "ai.composeMusic": runAIComposeMusic(mood: .lofi)
+        case "ai.autoCaptions": runAIAutoCaptions()
+        case "ai.smartReframe": runAISmartReframe()
+        case "persona.casual": applyPersona(.casual)
+        case "persona.designer": applyPersona(.designer)
+        case "persona.editor": applyPersona(.editor)
+        case "persona.developer": applyPersona(.developer)
         default: break
+        }
+    }
+
+    // MARK: - Persona, Theme, Presets & Templates
+
+    public func applyPersona(_ newPersona: WorkspacePersona) {
+        persona = newPersona
+        keymap = newPersona.defaultKeymap
+        showDevConsole = newPersona.showsDevConsoleByDefault
+        statusMessage = "\(l10n.t(newPersona.titleKey)) · \(l10n.t(keymap.titleKey))"
+    }
+
+    public func cycleAppearance() {
+        let all = AppearanceMode.allCases
+        let nextIdx = ((all.firstIndex(of: appearance) ?? 0) + 1) % all.count
+        appearance = all[nextIdx]
+    }
+
+    public func applyCanvasPreset(_ preset: CanvasPreset) {
+        mutateProject(actionKey: preset.nameKey) { proj in
+            if !proj.imageDocuments.isEmpty {
+                let dIdx = proj.imageDocuments.firstIndex(where: { $0.id == proj.activeImageDocID }) ?? 0
+                proj.imageDocuments[dIdx].width = preset.width
+                proj.imageDocuments[dIdx].height = preset.height
+            }
+            if !proj.videoDocuments.isEmpty {
+                let vIdx = proj.videoDocuments.firstIndex(where: { $0.id == proj.activeVideoDocID }) ?? 0
+                proj.videoDocuments[vIdx].width = preset.width
+                proj.videoDocuments[vIdx].height = preset.height
+            }
+        }
+        statusMessage = "\(preset.width)×\(preset.height) (\(preset.aspectLabel))"
+    }
+
+    public func applyQuickTemplate(id: String) {
+        stopAllPlayback()
+        history.clear()
+        var fresh = LumaProject.makeStarterProject()
+        switch id {
+        case "vertical9x16":
+            fresh = AICopilotEngine.applySmartReframe(presetID: "vertical9x16", to: fresh, packageURL: nil)
+            fresh.name = "Vertical Short 9:16"
+            fresh.activeMode = .video
+            applyPersona(.casual)
+        case "xiaohongshu3x4":
+            fresh = AICopilotEngine.applySmartReframe(presetID: "social3x4", to: fresh, packageURL: nil)
+            fresh.name = "Social Cover 3:4"
+            fresh.activeMode = .image
+            applyPersona(.designer)
+        case "uhd4k":
+            if !fresh.videoDocuments.isEmpty {
+                fresh.videoDocuments[0].width = 3840
+                fresh.videoDocuments[0].height = 2160
+            }
+            fresh.name = "4K Master Sequence"
+            fresh.activeMode = .video
+            applyPersona(.editor)
+        case "podcast":
+            fresh.name = "Podcast Studio"
+            fresh.activeMode = .audio
+            fresh.audioDocuments[0].targetLoudnessLUFS = -16.0
+        case "lofiBeat":
+            let beatDoc = AIMusicComposer.composeDocument(mood: .lofi, bars: 4, name: "Lo-Fi Beat Maker")
+            fresh.audioDocuments = [beatDoc]
+            fresh.activeAudioDocID = beatDoc.id
+            fresh.name = "Lo-Fi Beat"
+            fresh.activeMode = .audio
+        default:
+            break
+        }
+        project = fresh
+        packageURL = nil
+        selectedLayerID = fresh.imageDocuments.first?.layers.last?.id
+        selectedAudioTrackID = fresh.audioDocuments.first?.tracks.first?.id
+        selectedVideoClipID = fresh.videoDocuments.first?.tracks.first?.clips.first?.id
+        imageRenderVersion += 1
+        refreshVideoPreview()
+        refreshAudioWaveforms()
+        showTemplateSheet = false
+    }
+
+    public func addMarkerAtPlayhead(label: String = "Marker") {
+        mutateProject(actionKey: "menu.edit") { proj in
+            let marker = TimelineMarker(time: proj.activeMode == .audio ? audioPlayhead : videoPlayhead, label: label)
+            if proj.activeMode == .audio, !proj.audioDocuments.isEmpty {
+                let idx = proj.audioDocuments.firstIndex(where: { $0.id == proj.activeAudioDocID }) ?? 0
+                proj.audioDocuments[idx].markers.append(marker)
+            } else if !proj.videoDocuments.isEmpty {
+                let idx = proj.videoDocuments.firstIndex(where: { $0.id == proj.activeVideoDocID }) ?? 0
+                proj.videoDocuments[idx].markers.append(marker)
+            }
+        }
+    }
+
+    public func shuttleVideo(stepSeconds: Double) {
+        scrubVideo(to: videoPlayhead + stepSeconds)
+    }
+
+    // MARK: - AI Studio Actions
+
+    public func runAIPrompt(_ prompt: String) {
+        let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        aiMessages.append(AIChatMessage(role: .user, text: trimmed))
+        isAIWorking = true
+        let projSnapshot = project
+        let pkg = packageURL
+        let settings = aiSettings
+        Task {
+            let res = await AICopilotEngine.execute(prompt: trimmed, project: projSnapshot, packageURL: pkg, settings: settings)
+            await MainActor.run {
+                self.mutateProject(actionKey: "ai.copilot") { proj in
+                    proj = res.project
+                }
+                self.refreshAudioWaveforms()
+                self.aiMessages.append(AIChatMessage(role: .assistant, text: res.replyText, appliedActions: res.appliedActions))
+                self.isAIWorking = false
+            }
+        }
+    }
+
+    public func runAIAutoColor() {
+        mutateProject(actionKey: "ai.autoColor") { proj in
+            proj = AICopilotEngine.applyAutoColor(to: proj, packageURL: packageURL)
+        }
+        statusMessage = l10n.t("ai.autoColor")
+    }
+
+    public func runAIRemoveSilence() {
+        mutateProject(actionKey: "ai.removeSilence") { proj in
+            proj = AICopilotEngine.applyRemoveSilence(to: proj, packageURL: packageURL)
+        }
+        refreshAudioWaveforms()
+        statusMessage = l10n.t("ai.removeSilence")
+    }
+
+    public func runAIDetectBeats() {
+        mutateProject(actionKey: "ai.detectBeats") { proj in
+            proj = AICopilotEngine.applyBeatDetectionAndCut(to: proj, packageURL: packageURL)
+        }
+        statusMessage = l10n.t("ai.detectBeats")
+    }
+
+    public func runAIComposeMusic(mood: MusicMood) {
+        let composed = AIMusicComposer.composeDocument(mood: mood)
+        mutateProject(actionKey: "ai.composeMusic") { proj in
+            if proj.audioDocuments.isEmpty {
+                proj.audioDocuments.append(composed)
+                proj.activeAudioDocID = composed.id
+            } else {
+                let idx = proj.audioDocuments.firstIndex(where: { $0.id == proj.activeAudioDocID }) ?? 0
+                proj.audioDocuments[idx].tracks.append(contentsOf: composed.tracks)
+                proj.audioDocuments[idx].bpm = composed.bpm
+            }
+        }
+        selectedAudioTrackID = composed.tracks.first?.id
+        refreshAudioWaveforms()
+        statusMessage = "AI Composed \(mood.rawValue.capitalized) (\(Int(mood.bpm)) BPM)"
+    }
+
+    public func runAISmartReframe() {
+        mutateProject(actionKey: "ai.smartReframe") { proj in
+            proj = AICopilotEngine.applySmartReframe(presetID: "vertical9x16", to: proj, packageURL: packageURL)
+        }
+        statusMessage = "Smart Reframed to 9:16 (1080×1920)"
+    }
+
+    public func runAIAutoCaptions() {
+        guard let pkg = packageURL,
+              let audioAsset = project.assets.first(where: { $0.mediaKind == .audio || $0.mediaKind == .video }) else {
+            // Fallback starter cue if no external speech asset imported yet
+            mutateProject(actionKey: "ai.autoCaptions") { proj in
+                if !proj.videoDocuments.isEmpty {
+                    let idx = proj.videoDocuments.firstIndex(where: { $0.id == proj.activeVideoDocID }) ?? 0
+                    proj.videoDocuments[idx].subtitles.append(
+                        SubtitleCue(startTime: videoPlayhead, endTime: videoPlayhead + 2.5, text: "AI Auto Caption · Import speech audio to transcribe")
+                    )
+                }
+            }
+            return
+        }
+        let fileURL = ProjectPackageStore().resolveAssetURL(audioAsset, in: pkg)
+        let locale = l10n.currentLanguage == .zhHans ? "zh-CN" : "en-US"
+        Task {
+            do {
+                let cues = try await SpeechCaptionEngine.transcribe(audioURL: fileURL, localeIdentifier: locale)
+                await MainActor.run {
+                    self.mutateProject(actionKey: "ai.autoCaptions") { proj in
+                        let idx = proj.videoDocuments.firstIndex(where: { $0.id == proj.activeVideoDocID }) ?? 0
+                        proj.videoDocuments[idx].subtitles.append(contentsOf: cues)
+                    }
+                    self.statusMessage = "Transcribed \(cues.count) subtitle cues"
+                }
+            } catch {
+                await MainActor.run {
+                    self.statusMessage = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    public func importMIDIPanel() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [UTType(filenameExtension: "mid") ?? .midi]
+        if panel.runModal() == .OK, let url = panel.url,
+           let notes = try? MIDIFileCodec.importSMF(from: url) {
+            let track = AudioTrack(name: url.deletingPathExtension().lastPathComponent, kind: .midi, midiNotes: notes, instrumentPreset: .piano)
+            mutateProject(actionKey: "action.addMIDITrack") { proj in
+                if proj.audioDocuments.isEmpty { proj.audioDocuments.append(AudioDocument()) }
+                let idx = proj.audioDocuments.firstIndex(where: { $0.id == proj.activeAudioDocID }) ?? 0
+                proj.audioDocuments[idx].tracks.append(track)
+            }
+            selectedAudioTrackID = track.id
+            refreshAudioWaveforms()
         }
     }
 

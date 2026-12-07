@@ -32,6 +32,32 @@ public enum FFmpegDetector {
     }
 }
 
+public enum FFmpegBridge {
+    /// If the input is MKV/MXF/WebM/AVI and `ffmpeg` is present, remuxes/transcodes to a native .mp4 for AVFoundation.
+    public static func remuxToMP4IfNeeded(sourceURL: URL) -> URL {
+        let nonNativeExts = Set(["mkv", "mxf", "webm", "avi", "flv", "ts"])
+        guard nonNativeExts.contains(sourceURL.pathExtension.lowercased()),
+              let ffmpegURL = FFmpegDetector.findFFmpegURL() else {
+            return sourceURL
+        }
+        let outURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("luma-remux-\(UUID().uuidString).mp4")
+        let proc = Process()
+        proc.executableURL = ffmpegURL
+        proc.arguments = ["-y", "-i", sourceURL.path, "-c:v", "copy", "-c:a", "aac", outURL.path]
+        do {
+            try proc.run()
+            proc.waitUntilExit()
+            if proc.terminationStatus == 0 && FileManager.default.fileExists(atPath: outURL.path) {
+                return outURL
+            }
+        } catch {
+            // Fall through to original URL
+        }
+        return sourceURL
+    }
+}
+
 public final class VideoMediaStore: @unchecked Sendable {
     public static let shared = VideoMediaStore()
 

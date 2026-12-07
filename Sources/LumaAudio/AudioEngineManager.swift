@@ -5,12 +5,21 @@ import Observation
 
 public enum AudioExportFormat: String, CaseIterable, Sendable, Identifiable {
     case wav
-    case m4a
-    case aiff
     case flac
+    case m4a
+    case alac
+    case aiff
+    case caf
+    case midi
 
     public var id: String { rawValue }
-    public var fileExtension: String { rawValue }
+    public var fileExtension: String {
+        switch self {
+        case .alac: return "m4a"
+        case .midi: return "mid"
+        default: return rawValue
+        }
+    }
 }
 
 public enum AudioOfflineMixer {
@@ -297,6 +306,10 @@ public final class AudioEngineManager {
         targetLUFS: Double?,
         to destinationURL: URL
     ) throws {
+        if format == .midi {
+            try MIDIFileCodec.exportSMF(document: document, to: destinationURL)
+            return
+        }
         var mix = renderOfflineMix(document: document, project: project, packageURL: packageURL)
         if let targetLUFS {
             AudioDSPProcessor.normalizeLoudness(targetLUFS: Float(targetLUFS), left: &mix.left, right: &mix.right)
@@ -320,7 +333,7 @@ public final class AudioEngineManager {
 
         let settings: [String: Any]
         switch format {
-        case .wav:
+        case .wav, .midi:
             settings = [:]
         case .m4a:
             settings = [
@@ -329,13 +342,20 @@ public final class AudioEngineManager {
                 AVNumberOfChannelsKey: 2,
                 AVEncoderBitRateKey: 256_000
             ]
-        case .aiff:
+        case .alac:
+            settings = [
+                AVFormatIDKey: kAudioFormatAppleLossless,
+                AVSampleRateKey: mix.sampleRate,
+                AVNumberOfChannelsKey: 2,
+                AVEncoderBitDepthHintKey: 24
+            ]
+        case .aiff, .caf:
             settings = [
                 AVFormatIDKey: kAudioFormatLinearPCM,
                 AVSampleRateKey: mix.sampleRate,
                 AVNumberOfChannelsKey: 2,
                 AVLinearPCMBitDepthKey: 24,
-                AVLinearPCMIsBigEndianKey: true,
+                AVLinearPCMIsBigEndianKey: format == .aiff,
                 AVLinearPCMIsFloatKey: false
             ]
         case .flac:

@@ -47,28 +47,30 @@ struct VideoStudioView: View {
     }
 
     private var videoTransportBar: some View {
-        HStack(spacing: 10) {
-            Button {
-                vm.scrubVideo(to: vm.videoPlayhead - (1.0 / 30.0))
-            } label: {
+        HStack(spacing: 8) {
+            Button { vm.shuttleVideo(stepSeconds: -1.0) } label: { Image(systemName: "backward.fill") }
+                .controlSize(.small)
+                .help("J (-1s)")
+
+            Button { vm.scrubVideo(to: vm.videoPlayhead - (1.0 / 30.0)) } label: {
                 Image(systemName: "backward.frame.fill")
             }
             .controlSize(.small)
 
-            Button {
-                vm.toggleVideoPlayback()
-            } label: {
+            Button { vm.toggleVideoPlayback() } label: {
                 Image(systemName: vm.isVideoPlaying ? "pause.fill" : "play.fill")
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.small)
 
-            Button {
-                vm.scrubVideo(to: vm.videoPlayhead + (1.0 / 30.0))
-            } label: {
+            Button { vm.scrubVideo(to: vm.videoPlayhead + (1.0 / 30.0)) } label: {
                 Image(systemName: "forward.frame.fill")
             }
             .controlSize(.small)
+
+            Button { vm.shuttleVideo(stepSeconds: 1.0) } label: { Image(systemName: "forward.fill") }
+                .controlSize(.small)
+                .help("L (+1s)")
 
             if let doc = vm.activeVideoDocument {
                 Text(String(format: "%.2fs / %.2fs", vm.videoPlayhead, doc.durationSeconds))
@@ -78,10 +80,16 @@ struct VideoStudioView: View {
 
             Spacer()
 
+            Button { vm.addMarkerAtPlayhead() } label: {
+                Label("M", systemImage: "bookmark.fill")
+                    .font(.system(size: 11))
+            }
+            .controlSize(.small)
+
             Button {
                 vm.splitSelectedVideoClipAtPlayhead()
             } label: {
-                Label("Split (B)", systemImage: "scissors")
+                Label("Split (\(vm.keymap.shortcutHint(for: "split")))", systemImage: "scissors")
                     .font(.system(size: 11))
             }
             .controlSize(.small)
@@ -127,6 +135,17 @@ struct VideoStudioView: View {
                 }
                 .controlSize(.small)
 
+                Menu {
+                    Button(vm.l10n.t("ai.autoColor")) { vm.runAIAutoColor() }
+                    Button(vm.l10n.t("ai.smartReframe")) { vm.runAISmartReframe() }
+                    Button(vm.l10n.t("ai.detectBeats")) { vm.runAIDetectBeats() }
+                    Button(vm.l10n.t("ai.autoCaptions")) { vm.runAIAutoCaptions() }
+                } label: {
+                    Label(vm.l10n.t("ai.magicBar"), systemImage: "sparkles")
+                        .font(.system(size: 11))
+                }
+                .controlSize(.small)
+
                 Spacer()
 
                 Slider(value: $vm.timelineZoom, in: 30...160)
@@ -153,6 +172,13 @@ struct VideoStudioView: View {
                                     .font(.system(size: 9, design: .monospaced))
                                     .foregroundStyle(.secondary)
                                     .offset(x: CGFloat(sec) * CGFloat(vm.timelineZoom) + 4)
+                            }
+                            ForEach(doc.markers) { marker in
+                                Circle()
+                                    .fill(marker.kind == .beat ? Color.purple : Color.green)
+                                    .frame(width: 7, height: 7)
+                                    .offset(x: CGFloat(marker.time) * CGFloat(vm.timelineZoom) - 3.5, y: 7)
+                                    .help(marker.label)
                             }
                             Rectangle()
                                 .fill(Color.orange)

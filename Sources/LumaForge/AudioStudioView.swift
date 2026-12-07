@@ -1,3 +1,4 @@
+import LumaAI
 import LumaAudio
 import LumaCore
 import SwiftUI
@@ -113,6 +114,23 @@ struct AudioStudioView: View {
                 }
             } label: {
                 Label(vm.l10n.t("action.generateTone"), systemImage: "tuningfork")
+                    .font(.system(size: 11))
+            }
+            .controlSize(.small)
+
+            Menu {
+                Button(vm.l10n.t("ai.removeSilence")) { vm.runAIRemoveSilence() }
+                Button(vm.l10n.t("ai.detectBeats")) { vm.runAIDetectBeats() }
+                Divider()
+                ForEach(MusicMood.allCases) { mood in
+                    Button("\(vm.l10n.t("ai.composeMusic")): \(mood.rawValue.capitalized)") {
+                        vm.runAIComposeMusic(mood: mood)
+                    }
+                }
+                Divider()
+                Button("Import .mid") { vm.importMIDIPanel() }
+            } label: {
+                Label(vm.l10n.t("ai.magicBar"), systemImage: "sparkles")
                     .font(.system(size: 11))
             }
             .controlSize(.small)

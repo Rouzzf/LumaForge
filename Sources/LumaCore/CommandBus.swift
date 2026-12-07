@@ -120,7 +120,21 @@ public enum ActionCatalog {
         StudioActionDescriptor(id: "video.insertImageComp", titleKey: "action.insertImageComp", categoryKey: "cat.crossModal", shortcutHint: "", iconName: "photo.badge.plus", studioScope: .video),
         StudioActionDescriptor(id: "video.insertAudioDoc", titleKey: "action.insertAudioDoc", categoryKey: "cat.crossModal", shortcutHint: "", iconName: "music.note.list", studioScope: .video),
         StudioActionDescriptor(id: "video.captureFrameToImage", titleKey: "action.captureFrameToImage", categoryKey: "cat.crossModal", shortcutHint: "", iconName: "camera.viewfinder", studioScope: .video),
-        StudioActionDescriptor(id: "app.toggleLanguage", titleKey: "action.toggleLanguage", categoryKey: "cat.app", shortcutHint: "", iconName: "globe"),
-        StudioActionDescriptor(id: "app.openPlugins", titleKey: "action.openPlugins", categoryKey: "cat.app", shortcutHint: "", iconName: "puzzlepiece.extension")
+        StudioActionDescriptor(id: "app.toggleLanguage", titleKey: "action.toggleLanguage", categoryKey: "cat.app", shortcutHint: "⌥⌘L", iconName: "globe"),
+        StudioActionDescriptor(id: "app.openPlugins", titleKey: "action.openPlugins", categoryKey: "cat.app", shortcutHint: "", iconName: "puzzlepiece.extension"),
+        StudioActionDescriptor(id: "app.cycleTheme", titleKey: "action.cycleTheme", categoryKey: "cat.app", shortcutHint: "", iconName: "circle.lefthalf.filled"),
+        StudioActionDescriptor(id: "file.templates", titleKey: "action.openTemplates", categoryKey: "cat.file", shortcutHint: "⇧⌘N", iconName: "square.grid.2x2"),
+        StudioActionDescriptor(id: "view.beforeAfter", titleKey: "action.toggleBeforeAfter", categoryKey: "cat.image", shortcutHint: "\\", iconName: "rectangle.split.2x1"),
+        StudioActionDescriptor(id: "ai.openCopilot", titleKey: "ai.copilot", categoryKey: "cat.ai", shortcutHint: "⌘I", iconName: "sparkles"),
+        StudioActionDescriptor(id: "ai.autoColor", titleKey: "ai.autoColor", categoryKey: "cat.ai", shortcutHint: "", iconName: "wand.and.rays"),
+        StudioActionDescriptor(id: "ai.removeSilence", titleKey: "ai.removeSilence", categoryKey: "cat.ai", shortcutHint: "", iconName: "waveform.slash"),
+        StudioActionDescriptor(id: "ai.detectBeats", titleKey: "ai.detectBeats", categoryKey: "cat.ai", shortcutHint: "", iconName: "metronome"),
+        StudioActionDescriptor(id: "ai.composeMusic", titleKey: "ai.composeMusic", categoryKey: "cat.ai", shortcutHint: "", iconName: "music.quarternote.3"),
+        StudioActionDescriptor(id: "ai.autoCaptions", titleKey: "ai.autoCaptions", categoryKey: "cat.ai", shortcutHint: "", iconName: "captions.bubble.fill"),
+        StudioActionDescriptor(id: "ai.smartReframe", titleKey: "ai.smartReframe", categoryKey: "cat.ai", shortcutHint: "", iconName: "aspectratio"),
+        StudioActionDescriptor(id: "persona.casual", titleKey: "persona.casual", categoryKey: "cat.persona", shortcutHint: "", iconName: "wand.and.stars"),
+        StudioActionDescriptor(id: "persona.designer", titleKey: "persona.designer", categoryKey: "cat.persona", shortcutHint: "", iconName: "paintpalette"),
+        StudioActionDescriptor(id: "persona.editor", titleKey: "persona.editor", categoryKey: "cat.persona", shortcutHint: "", iconName: "film"),
+        StudioActionDescriptor(id: "persona.developer", titleKey: "persona.developer", categoryKey: "cat.persona", shortcutHint: "⌥⌘J", iconName: "terminal")
     ]
 }

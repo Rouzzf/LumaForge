@@ -2,36 +2,46 @@
 @preconcurrency import CoreImage
 import CoreMedia
 import Foundation
+import ImageIO
 import LumaAudio
 import LumaCore
 import LumaRender
+import UniformTypeIdentifiers
 
 public enum VideoExportCodec: String, CaseIterable, Sendable, Identifiable {
     case h264
     case hevc
     case proRes422
+    case proRes4444
+    case animatedGIF
+    case pngSequence
+    case fcpxml
 
     public var id: String { rawValue }
 
     public var fileExtension: String {
         switch self {
         case .h264, .hevc: return "mp4"
-        case .proRes422: return "mov"
+        case .proRes422, .proRes4444: return "mov"
+        case .animatedGIF: return "gif"
+        case .pngSequence: return "frames"
+        case .fcpxml: return "fcpxml"
         }
     }
 
     public var avFileType: AVFileType {
         switch self {
-        case .h264, .hevc: return .mp4
-        case .proRes422: return .mov
+        case .proRes422, .proRes4444: return .mov
+        default: return .mp4
         }
     }
 
     public var avCodec: AVVideoCodecType {
         switch self {
-        case .h264: return .h264
         case .hevc: return .hevc
         case .proRes422: return .proRes422
+        case .proRes4444: return .proRes4444
+        default: return .h264
         }
     }
 }
@@ -65,6 +75,20 @@ public final class VideoExporter: @unchecked Sendable {
         to destinationURL: URL,
         progress: (@Sendable (Double) -> Void)? = nil
     ) async throws {
+        if codec == .fcpxml {
+            try FCPXMLExporter.export(document: document, to: destinationURL)
+            progress?(1.0)
+            return
+        }
+        if codec == .animatedGIF {
+            try exportAnimatedGIF(document: document, project: project, packageURL: packageURL, to: destinationURL, progress: progress)
+            return
+        }
+        if codec == .pngSequence {
+            try exportPNGSequence(document: document, project: project, packageURL: packageURL, toDirectory: destinationURL, progress: progress)
+            return
+        }
+
         let fm = FileManager.default
         if fm.fileExists(atPath: destinationURL.path) {
             try fm.removeItem(at: destinationURL)
@@ -405,5 +429,64 @@ public final class VideoExporter: @unchecked Sendable {
         )
         guard sbStatus == noErr, let sb = sampleBuffer else { return false }
         return input.append(sb)
+    }
+
+    private func exportAnimatedGIF(
+        document: VideoDocument,
+        project: LumaProject?,
+        packageURL: URL?,
+        to destinationURL: URL,
+        progress: (@Sendable (Double) -> Void)?
+    ) throws {
+        let gifFPS = 10.0
+        let duration = max(0.4, min(15.0, document.durationSeconds))
+        let count = max(1, Int((duration * gifFPS).rounded()))
+        guard let dest = CGImageDestinationCreateWithURL(destinationURL as CFURL, UTType.gif.identifier as CFString, count, nil) else {
+            throw VideoExporterError.writerSetupFailed("Could not create GIF destination")
+        }
+        let fileProps: [CFString: Any] = [
+            kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]
+        ]
+        CGImageDestinationSetProperties(dest, fileProps as CFDictionary)
+        let frameProps: [CFString: Any] = [
+            kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: 1.0 / gifFPS]
+        ]
+        for idx in 0..<count {
+            autoreleasepool {
+                let t = Double(idx) / gifFPS
+                if let cg = compositor.renderCGFrame(document: document, project: project, packageURL: packageURL, at: t) {
+                    CGImageDestinationAddImage(dest, cg, frameProps as CFDictionary)
+                }
+            }
+            progress?(Double(idx + 1) / Double(count))
+        }
+        guard CGImageDestinationFinalize(dest) else {
+            throw VideoExporterError.writerSetupFailed("Failed finalizing GIF")
+        }
+    }
+
+    private func exportPNGSequence(
+        document: VideoDocument,
+        project: LumaProject?,
+        packageURL: URL?,
+        toDirectory dirURL: URL,
+        progress: (@Sendable (Double) -> Void)?
+    ) throws {
+        try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+        let fps = max(12.0, min(60.0, document.fps))
+        let count = max(1, Int((document.durationSeconds * fps).rounded()))
+        for idx in 0..<count {
+            autoreleasepool {
+                let t = Double(idx) / fps
+                if let cg = compositor.renderCGFrame(document: document, project: project, packageURL: packageURL, at: t) {
+                    let frameURL = dirURL.appendingPathComponent(String(format: "frame_%05d.png", idx))
+                    if let dest = CGImageDestinationCreateWithURL(frameURL as CFURL, UTType.png.identifier as CFString, 1, nil) {
+                        CGImageDestinationAddImage(dest, cg, nil)
+                        CGImageDestinationFinalize(dest)
+                    }
+                }
+            }
+            progress?(Double(idx + 1) / Double(count))
+        }
     }
 }

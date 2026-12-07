@@ -33,23 +33,33 @@ struct ExportSheetView: View {
                         Text(f.rawValue.uppercased()).tag(f)
                     }
                 }
-                if imageFormat == .jpeg || imageFormat == .heic {
+                if imageFormat == .jpeg || imageFormat == .heic || imageFormat == .webp {
                     LabeledSliderRow(vm.l10n.t("export.quality"), value: $imageQuality, in: 0.2...1.0)
                 }
 
             case .audio:
                 Picker(vm.l10n.t("export.format"), selection: $audioFormat) {
-                    ForEach(AudioExportFormat.allCases) { f in
-                        Text(f.rawValue.uppercased()).tag(f)
-                    }
+                    Text("WAV (24-bit PCM)").tag(AudioExportFormat.wav)
+                    Text("FLAC (Lossless)").tag(AudioExportFormat.flac)
+                    Text("M4A (AAC 256kbps)").tag(AudioExportFormat.m4a)
+                    Text("M4A (Apple Lossless ALAC)").tag(AudioExportFormat.alac)
+                    Text("AIFF (24-bit)").tag(AudioExportFormat.aiff)
+                    Text("CAF (Core Audio)").tag(AudioExportFormat.caf)
+                    Text("MIDI (.mid Standard MIDI)").tag(AudioExportFormat.midi)
                 }
-                LabeledSliderRow(vm.l10n.t("audio.targetLUFS"), value: $targetLUFS, in: -24 ... -6, format: "%.0f LUFS")
+                if audioFormat != .midi {
+                    LabeledSliderRow(vm.l10n.t("audio.targetLUFS"), value: $targetLUFS, in: -24 ... -6, format: "%.0f LUFS")
+                }
 
             case .video:
                 Picker(vm.l10n.t("export.format"), selection: $videoCodec) {
                     Text("MP4 (H.264)").tag(VideoExportCodec.h264)
                     Text("MP4 (HEVC / H.265)").tag(VideoExportCodec.hevc)
                     Text("MOV (Apple ProRes 422)").tag(VideoExportCodec.proRes422)
+                    Text("MOV (Apple ProRes 4444)").tag(VideoExportCodec.proRes4444)
+                    Text("Animated GIF (.gif)").tag(VideoExportCodec.animatedGIF)
+                    Text("PNG Image Sequence").tag(VideoExportCodec.pngSequence)
+                    Text("Final Cut Pro XML (.fcpxml)").tag(VideoExportCodec.fcpxml)
                 }
             }
 
@@ -76,7 +86,7 @@ struct ExportSheetView: View {
             }
         }
         .padding(20)
-        .frame(width: 420)
+        .frame(width: 450)
     }
 
     private func runExport() {

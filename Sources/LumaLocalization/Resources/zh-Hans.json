@@ -266,5 +266,69 @@
   "plugins.mcp": "内置 MCP Server",
   "plugins.runScript": "运行脚本",
   "plugins.copyMCP": "复制 MCP 配置 JSON",
-  "plugins.reload": "重新扫描插件"
+  "plugins.reload": "重新扫描插件",
+
+  "cat.ai": "AI 智能创作",
+  "cat.persona": "工作流模式",
+
+  "action.cycleTheme": "切换外观主题 (深色 / 浅色 / 跟随系统)",
+  "action.openTemplates": "快速模板与模式启动器…",
+  "action.toggleBeforeAfter": "切换前后效果对比 (Before / After)",
+
+  "persona.casual": "大众轻松",
+  "persona.casual.desc": "一键 AI 魔法与极简界面，零门槛快速出片",
+  "persona.designer": "专业设计",
+  "persona.designer.desc": "PS/Figma 习惯 · 全功能图层、RAW 显影与 3D",
+  "persona.editor": "专业剪辑",
+  "persona.editor.desc": "PR/达芬奇 J/K/L 穿梭、节拍标记与 FCPXML",
+  "persona.developer": "开发者",
+  "persona.developer.desc": "实时 JSON 工程、JS REPL、Metal 热编译与 MCP",
+
+  "keymap.lumaStandard": "LumaForge 默认",
+  "keymap.photoshopFigma": "Photoshop / Figma 习惯",
+  "keymap.premiereDaVinci": "Premiere / 达芬奇习惯",
+  "keymap.vscodeDeveloper": "VS Code / 开发者习惯",
+
+  "theme.dark": "深色",
+  "theme.light": "浅色",
+  "theme.system": "跟随系统",
+
+  "preset.hd16x9": "16:9 全高清 (1920×1080)",
+  "preset.uhd16x9": "16:9 4K 超清 (3840×2160)",
+  "preset.vertical9x16": "9:16 竖屏短视频 (1080×1920)",
+  "preset.social3x4": "3:4 小红书封面 (1242×1660)",
+  "preset.square1x1": "1:1 方形图文 (1080×1080)",
+  "preset.cinema21x9": "21:9 电影宽银幕 (2560×1080)",
+  "preset.posterA4": "A4 印刷海报 (2480×3508)",
+
+  "ai.copilot": "AI 创作助手",
+  "ai.copilot.placeholder": "输入需求：如“9:16 竖屏”、“电影感调色”、“生成 Lo-Fi 配乐”、“去静音气口”…",
+  "ai.copilot.send": "执行 AI",
+  "ai.settings": "AI 引擎设置",
+  "ai.backend.builtInLocal": "内置本地即时 AI",
+  "ai.backend.openAICompatible": "OpenAI 兼容接口",
+  "ai.backend.ollamaLocal": "本地 Ollama 大模型",
+  "ai.backend.anthropicCompatible": "Claude / Anthropic 接口",
+  "ai.autoColor": "AI 一键调色",
+  "ai.removeSilence": "AI 去静音气口",
+  "ai.detectBeats": "AI 识别节拍点",
+  "ai.composeMusic": "AI 智能作曲",
+  "ai.autoCaptions": "AI 语音转字幕",
+  "ai.smartReframe": "AI 智能竖屏 9:16",
+  "ai.magicBar": "AI 魔法工具",
+
+  "view.beforeAfter": "对比原图",
+  "view.before": "原图",
+  "view.after": "调色后",
+
+  "dev.console": "开发者控制台",
+  "dev.json": "JSON 工程树",
+  "dev.jsRepl": "JS 脚本控制台",
+  "dev.metal": "Metal 热编译",
+  "dev.mcp": "MCP 调试器",
+  "dev.applyJson": "应用 JSON 修改",
+  "dev.compileApply": "编译并应用到当前图层",
+
+  "templates.title": "快速模板与创作模式",
+  "templates.subtitle": "选择适合你的画幅比例、工作流模式与开箱模板"
 }

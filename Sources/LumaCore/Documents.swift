@@ -407,6 +407,7 @@ public struct AudioDocument: Codable, Equatable, Hashable, Sendable, Identifiabl
     public var metronomeEnabled: Bool
     public var targetLoudnessLUFS: Double
     public var tracks: [AudioTrack]
+    public var markers: [TimelineMarker]
 
     public init(
         id: UUID = UUID(),
@@ -415,7 +416,8 @@ public struct AudioDocument: Codable, Equatable, Hashable, Sendable, Identifiabl
         bpm: Double = 120,
         metronomeEnabled: Bool = false,
         targetLoudnessLUFS: Double = -14.0,
-        tracks: [AudioTrack] = []
+        tracks: [AudioTrack] = [],
+        markers: [TimelineMarker] = []
     ) {
         self.id = id
         self.name = name
@@ -424,6 +426,7 @@ public struct AudioDocument: Codable, Equatable, Hashable, Sendable, Identifiabl
         self.metronomeEnabled = metronomeEnabled
         self.targetLoudnessLUFS = targetLoudnessLUFS
         self.tracks = tracks
+        self.markers = markers
     }
 
     public var durationSeconds: Double {
@@ -573,6 +576,7 @@ public struct VideoDocument: Codable, Equatable, Hashable, Sendable, Identifiabl
     public var tracks: [TimelineTrack]
     public var subtitles: [SubtitleCue]
     public var subtitleStyle: TextStyleSpec
+    public var markers: [TimelineMarker]
 
     public init(
         id: UUID = UUID(),
@@ -591,7 +595,8 @@ public struct VideoDocument: Codable, Equatable, Hashable, Sendable, Identifiabl
             strokeColor: .black,
             strokeWidth: 3,
             backgroundColor: ColorRGBA(r: 0, g: 0, b: 0, a: 0.45)
-        )
+        ),
+        markers: [TimelineMarker] = []
     ) {
         self.id = id
         self.name = name
@@ -602,6 +607,7 @@ public struct VideoDocument: Codable, Equatable, Hashable, Sendable, Identifiabl
         self.tracks = tracks
         self.subtitles = subtitles
         self.subtitleStyle = subtitleStyle
+        self.markers = markers
     }
 
     public var durationSeconds: Double {

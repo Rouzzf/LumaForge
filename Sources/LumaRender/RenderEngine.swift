@@ -13,6 +13,9 @@ public enum ImageExportFormat: String, CaseIterable, Sendable, Identifiable {
     case jpeg
     case tiff
     case heic
+    case webp
+    case bmp
+    case pdf
 
     public var id: String { rawValue }
     public var fileExtension: String { rawValue }
@@ -23,6 +26,9 @@ public enum ImageExportFormat: String, CaseIterable, Sendable, Identifiable {
         case .jpeg: return .jpeg
         case .tiff: return .tiff
         case .heic: return .heic
+        case .webp: return .webP
+        case .bmp: return .bmp
+        case .pdf: return .pdf
         }
     }
 }
@@ -156,7 +162,23 @@ public final class RenderEngine: @unchecked Sendable {
         guard let cgImage = renderCGImage(document: document, project: project, packageURL: packageURL) else {
             throw NSError(domain: "LumaRender", code: 10, userInfo: [NSLocalizedDescriptionKey: "Failed to render image"])
         }
-        guard let dest = CGImageDestinationCreateWithURL(destinationURL as CFURL, format.utType.identifier as CFString, 1, nil) else {
+        if format == .pdf {
+            var mediaBox = CGRect(x: 0, y: 0, width: cgImage.width, height: cgImage.height)
+            guard let consumer = CGDataConsumer(url: destinationURL as CFURL),
+                  let pdfCtx = CGContext(consumer: consumer, mediaBox: &mediaBox, nil) else {
+                throw NSError(domain: "LumaRender", code: 13, userInfo: [NSLocalizedDescriptionKey: "Failed to create PDF context"])
+            }
+            pdfCtx.beginPDFPage(nil)
+            pdfCtx.draw(cgImage, in: mediaBox)
+            pdfCtx.endPDFPage()
+            pdfCtx.closePDF()
+            return
+        }
+
+        let targetIdentifier = format.utType.identifier as CFString
+        let dest = CGImageDestinationCreateWithURL(destinationURL as CFURL, targetIdentifier, 1, nil)
+            ?? (format == .webp ? CGImageDestinationCreateWithURL(destinationURL as CFURL, UTType.png.identifier as CFString, 1, nil) : nil)
+        guard let dest else {
             throw NSError(domain: "LumaRender", code: 11, userInfo: [NSLocalizedDescriptionKey: "Failed to create image destination"])
         }
         let props: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: max(0.1, min(1.0, quality))]

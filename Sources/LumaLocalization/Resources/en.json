@@ -266,5 +266,69 @@
   "plugins.mcp": "Built-in MCP Server",
   "plugins.runScript": "Run Script",
   "plugins.copyMCP": "Copy MCP Config JSON",
-  "plugins.reload": "Reload Plugins"
+  "plugins.reload": "Reload Plugins",
+
+  "cat.ai": "AI Studio",
+  "cat.persona": "Workspace Mode",
+
+  "action.cycleTheme": "Cycle Appearance (Dark / Light / System)",
+  "action.openTemplates": "Quick Templates & Modes…",
+  "action.toggleBeforeAfter": "Toggle Before / After Compare",
+
+  "persona.casual": "Easy Mode",
+  "persona.casual.desc": "One-click AI magic & uncluttered canvas",
+  "persona.designer": "Pro Design",
+  "persona.designer.desc": "Photoshop/Figma habits · Full layers, RAW & 3D",
+  "persona.editor": "Pro Editor",
+  "persona.editor.desc": "Premiere/DaVinci J/K/L shuttle, markers & FCPXML",
+  "persona.developer": "Developer",
+  "persona.developer.desc": "Live JSON Manifest, JS REPL, Metal & MCP",
+
+  "keymap.lumaStandard": "LumaForge Default",
+  "keymap.photoshopFigma": "Photoshop / Figma",
+  "keymap.premiereDaVinci": "Premiere / DaVinci",
+  "keymap.vscodeDeveloper": "VS Code / Developer",
+
+  "theme.dark": "Dark",
+  "theme.light": "Light",
+  "theme.system": "System",
+
+  "preset.hd16x9": "16:9 Full HD (1920×1080)",
+  "preset.uhd16x9": "16:9 4K UHD (3840×2160)",
+  "preset.vertical9x16": "9:16 Vertical Short (1080×1920)",
+  "preset.social3x4": "3:4 Social Cover (1242×1660)",
+  "preset.square1x1": "1:1 Square Post (1080×1080)",
+  "preset.cinema21x9": "21:9 Anamorphic (2560×1080)",
+  "preset.posterA4": "A4 Print Poster (2480×3508)",
+
+  "ai.copilot": "AI Copilot",
+  "ai.copilot.placeholder": "Ask AI to edit, grade, cut silence, compose BGM, or reframe…",
+  "ai.copilot.send": "Run AI",
+  "ai.settings": "AI Engine Settings",
+  "ai.backend.builtInLocal": "Built-in Local Instant AI",
+  "ai.backend.openAICompatible": "OpenAI-Compatible API",
+  "ai.backend.ollamaLocal": "Local Ollama LLM",
+  "ai.backend.anthropicCompatible": "Claude / Anthropic API",
+  "ai.autoColor": "AI Auto Color",
+  "ai.removeSilence": "AI Remove Silence",
+  "ai.detectBeats": "AI Beat Markers",
+  "ai.composeMusic": "AI Compose BGM",
+  "ai.autoCaptions": "AI Auto Captions",
+  "ai.smartReframe": "AI Smart Reframe 9:16",
+  "ai.magicBar": "Magic AI",
+
+  "view.beforeAfter": "Before / After",
+  "view.before": "Original",
+  "view.after": "Edited",
+
+  "dev.console": "Developer Console",
+  "dev.json": "JSON Manifest",
+  "dev.jsRepl": "JS REPL",
+  "dev.metal": "Live Metal",
+  "dev.mcp": "MCP Tester",
+  "dev.applyJson": "Apply Manifest",
+  "dev.compileApply": "Compile & Apply to Layer",
+
+  "templates.title": "Quick Templates & Modes",
+  "templates.subtitle": "Start fast with a tailored layout, aspect ratio, and starter kit"
 }

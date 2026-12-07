@@ -14,23 +14,76 @@ struct ImageStudioView: View {
             }
             .frame(minWidth: 230, idealWidth: 260, maxWidth: 320)
 
-            // Center: Metal GPU Canvas + Bottom Zoom Bar
+            // Center: Metal GPU Canvas (with Casual Magic Bar + Before/After Compare) + Bottom Zoom Bar
             VStack(spacing: 0) {
-                ZStack {
-                    MetalCanvasView(
-                        ciImage: vm.currentImageCI(),
-                        zoom: vm.canvasZoom,
-                        pan: vm.canvasPan,
-                        renderVersion: vm.imageRenderVersion
-                    ) { delta in
-                        vm.updateSelectedLayer { layer in
-                            layer.transform.x += delta.width / max(0.2, vm.canvasZoom)
-                            layer.transform.y -= delta.height / max(0.2, vm.canvasZoom)
+                if vm.persona.showsQuickMagicBar {
+                    HStack(spacing: 8) {
+                        Label(vm.l10n.t("ai.magicBar"), systemImage: "sparkles")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(.purple)
+                        Button(vm.l10n.t("ai.autoColor")) { vm.runAIAutoColor() }.controlSize(.small)
+                        Button(vm.l10n.t("action.visionCutout")) { vm.applyVisionCutoutToSelectedLayer() }.controlSize(.small)
+                        Button(vm.l10n.t("ai.smartReframe")) { vm.runAISmartReframe() }.controlSize(.small)
+                        Button(vm.l10n.t("action.addTextLayer")) { vm.addTextLayer() }.controlSize(.small)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Color.purple.opacity(0.08))
+                    Divider()
+                }
+
+                if vm.showBeforeAfter {
+                    HStack(spacing: 2) {
+                        ZStack(alignment: .topLeading) {
+                            MetalCanvasView(
+                                ciImage: vm.ungradedImageCI(),
+                                zoom: vm.canvasZoom,
+                                pan: vm.canvasPan,
+                                renderVersion: vm.imageRenderVersion
+                            ) { _ in }
+                            Text(vm.l10n.t("view.before"))
+                                .font(.system(size: 10, weight: .bold))
+                                .padding(.horizontal, 6).padding(.vertical, 3)
+                                .background(Capsule().fill(.black.opacity(0.65)))
+                                .padding(8)
+                        }
+                        ZStack(alignment: .topLeading) {
+                            MetalCanvasView(
+                                ciImage: vm.currentImageCI(),
+                                zoom: vm.canvasZoom,
+                                pan: vm.canvasPan,
+                                renderVersion: vm.imageRenderVersion
+                            ) { delta in
+                                vm.updateSelectedLayer { layer in
+                                    layer.transform.x += delta.width / max(0.2, vm.canvasZoom)
+                                    layer.transform.y -= delta.height / max(0.2, vm.canvasZoom)
+                                }
+                            }
+                            Text(vm.l10n.t("view.after"))
+                                .font(.system(size: 10, weight: .bold))
+                                .padding(.horizontal, 6).padding(.vertical, 3)
+                                .background(Capsule().fill(Color.accentColor.opacity(0.85)))
+                                .padding(8)
                         }
                     }
-                    if vm.showCanvasGrid {
-                        CanvasGridOverlay()
-                            .allowsHitTesting(false)
+                } else {
+                    ZStack {
+                        MetalCanvasView(
+                            ciImage: vm.currentImageCI(),
+                            zoom: vm.canvasZoom,
+                            pan: vm.canvasPan,
+                            renderVersion: vm.imageRenderVersion
+                        ) { delta in
+                            vm.updateSelectedLayer { layer in
+                                layer.transform.x += delta.width / max(0.2, vm.canvasZoom)
+                                layer.transform.y -= delta.height / max(0.2, vm.canvasZoom)
+                            }
+                        }
+                        if vm.showCanvasGrid {
+                            CanvasGridOverlay()
+                                .allowsHitTesting(false)
+                        }
                     }
                 }
 
@@ -170,6 +223,9 @@ struct ImageStudioView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
+            Toggle(vm.l10n.t("view.beforeAfter"), isOn: $vm.showBeforeAfter)
+                .toggleStyle(.checkbox)
+                .controlSize(.small)
             Toggle("Grid", isOn: $vm.showCanvasGrid)
                 .toggleStyle(.checkbox)
                 .controlSize(.small)

@@ -14,6 +14,7 @@ let package = Package(
         .library(name: "LumaAudio", targets: ["LumaAudio"]),
         .library(name: "LumaVideo", targets: ["LumaVideo"]),
         .library(name: "LumaPlugins", targets: ["LumaPlugins"]),
+        .library(name: "LumaAI", targets: ["LumaAI"]),
         .executable(name: "LumaForge", targets: ["LumaForge"])
     ],
     targets: [
@@ -41,13 +42,24 @@ let package = Package(
             dependencies: ["LumaCore", "LumaRender", "LumaAudio"]
         ),
         .target(
+            name: "LumaAI",
+            dependencies: [
+                "LumaCore",
+                "LumaLocalization",
+                "LumaRender",
+                "LumaAudio",
+                "LumaVideo"
+            ]
+        ),
+        .target(
             name: "LumaPlugins",
             dependencies: [
                 "LumaCore",
                 "LumaRender",
                 "LumaAudio",
                 "LumaVideo",
-                "LumaLocalization"
+                "LumaLocalization",
+                "LumaAI"
             ]
         ),
         .executableTarget(
@@ -58,7 +70,8 @@ let package = Package(
                 "LumaRender",
                 "LumaAudio",
                 "LumaVideo",
-                "LumaPlugins"
+                "LumaPlugins",
+                "LumaAI"
             ]
         ),
         .testTarget(
@@ -69,7 +82,8 @@ let package = Package(
                 "LumaRender",
                 "LumaAudio",
                 "LumaVideo",
-                "LumaPlugins"
+                "LumaPlugins",
+                "LumaAI"
             ]
         )
     ]

@@ -19,17 +19,27 @@ struct LumaForgeMainApp: App {
     @NSApplicationDelegateAdaptor(LumaAppDelegate.self) var appDelegate
     @State private var vm = StudioViewModel()
 
+    private var colorSchemePreference: ColorScheme? {
+        switch vm.appearance {
+        case .dark: return .dark
+        case .light: return .light
+        case .system: return nil
+        }
+    }
+
     var body: some Scene {
         WindowGroup("LumaForge") {
             StudioRootView(vm: vm)
-                .frame(minWidth: 1100, minHeight: 700)
-                .preferredColorScheme(.dark)
+                .frame(minWidth: 1180, minHeight: 740)
+                .preferredColorScheme(colorSchemePreference)
         }
         .windowStyle(.titleBar)
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button(vm.l10n.t("menu.newProject")) { vm.newStarterProject() }
                     .keyboardShortcut("n", modifiers: .command)
+                Button(vm.l10n.t("action.openTemplates")) { vm.showTemplateSheet = true }
+                    .keyboardShortcut("n", modifiers: [.command, .shift])
                 Button(vm.l10n.t("menu.openProject")) { vm.openProjectPanel() }
                     .keyboardShortcut("o", modifiers: .command)
                 Divider()
@@ -59,8 +69,21 @@ struct LumaForgeMainApp: App {
                 Button(vm.l10n.t("action.switchVideo")) { vm.dispatchAction("studio.switch.video") }
                     .keyboardShortcut("3", modifiers: .command)
                 Divider()
+                Button(vm.l10n.t("ai.copilot")) { vm.showAICopilot.toggle() }
+                    .keyboardShortcut("i", modifiers: .command)
                 Button(vm.l10n.t("menu.commandPalette")) { vm.showCommandPalette = true }
                     .keyboardShortcut("k", modifiers: .command)
+                Button(vm.l10n.t("dev.console")) { vm.showDevConsole.toggle() }
+                    .keyboardShortcut("j", modifiers: [.command, .option])
+                Button(vm.l10n.t("action.toggleBeforeAfter")) { vm.showBeforeAfter.toggle() }
+                    .keyboardShortcut("\\", modifiers: [])
+                Divider()
+                Menu(vm.l10n.t("cat.persona")) {
+                    ForEach(WorkspacePersona.allCases) { p in
+                        Button(vm.l10n.t(p.titleKey)) { vm.applyPersona(p) }
+                    }
+                }
+                Button(vm.l10n.t("action.cycleTheme")) { vm.cycleAppearance() }
                 Button(vm.l10n.t("action.toggleLanguage")) { vm.l10n.toggleLanguage() }
                     .keyboardShortcut("l", modifiers: [.command, .option])
                 Button(vm.l10n.t("menu.plugins")) { vm.showPluginManager = true }
@@ -89,14 +112,29 @@ struct StudioRootView: View {
             TopStudioBar(vm: vm)
             Divider()
 
-            ZStack {
-                switch vm.project.activeMode {
-                case .image:
-                    ImageStudioView(vm: vm)
-                case .audio:
-                    AudioStudioView(vm: vm)
-                case .video:
-                    VideoStudioView(vm: vm)
+            HStack(spacing: 0) {
+                VStack(spacing: 0) {
+                    ZStack {
+                        switch vm.project.activeMode {
+                        case .image:
+                            ImageStudioView(vm: vm)
+                        case .audio:
+                            AudioStudioView(vm: vm)
+                        case .video:
+                            VideoStudioView(vm: vm)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                    if vm.showDevConsole {
+                        Divider()
+                        DeveloperConsoleView(vm: vm)
+                    }
+                }
+
+                if vm.showAICopilot {
+                    Divider()
+                    AICopilotView(vm: vm)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -124,6 +162,9 @@ struct StudioRootView: View {
         }
         .sheet(isPresented: $vm.showPluginManager) {
             PluginManagerView(vm: vm)
+        }
+        .sheet(isPresented: $vm.showTemplateSheet) {
+            QuickTemplatesView(vm: vm)
         }
     }
 }
