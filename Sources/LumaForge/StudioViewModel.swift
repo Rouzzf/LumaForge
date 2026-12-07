@@ -14,6 +14,8 @@ import UniformTypeIdentifiers
 
 public enum ImageTool: String, CaseIterable, Sendable {
     case select
+    case marquee
+    case pen
     case brush
     case eraser
     case eyedropper
@@ -71,12 +73,16 @@ public final class StudioViewModel {
     public var snapGuideX: Bool = false
     public var snapGuideY: Bool = false
     public var rgbHistogram: RGBHistogramData = .empty
+    public var videoScopes: VideoScopesData = .empty
+    public var scopeDisplayMode: Int = 0 // 0 = Histogram, 1 = Luma Waveform, 2 = RGB Parade
     public var imageRenderVersion: Int = 0
     public var brushSize: Double = 28
     public var brushHardness: Double = 0.72
     public var brushColor: ColorRGBA = ColorRGBA(r: 0.25, g: 0.72, b: 1.0, a: 1)
     public var editingTextInline: Bool = false
     public var cropRect: Rect2D = Rect2D(x: 0.1, y: 0.1, width: 0.8, height: 0.8)
+    public var activeSelectionRect: Rect2D? = nil
+    public var activePenLayerID: UUID? = nil
 
     // Audio Studio State
     public var selectedAudioTrackID: UUID?
@@ -112,6 +118,7 @@ public final class StudioViewModel {
     private var playbackTickCount: Int = 0
     private var activePaintStrokeID: UUID?
     private var isMaskPainting: Bool = false
+    private var marqueeOriginTopLeft: CGPoint?
     public var exportTask: Task<Void, Never>?
 
     public init(project: LumaProject = .makeStarterProject()) {
@@ -252,6 +259,13 @@ public final class StudioViewModel {
         guard let doc = activeImageDocument else { return }
         let ci = renderEngine.render(document: doc, project: project, packageURL: packageURL, time: videoPlayhead)
         rgbHistogram = renderEngine.computeHistogram(for: ci)
+        videoScopes = renderEngine.computeVideoScopes(for: ci)
+    }
+
+    public func refreshVideoScopes() {
+        let ci = currentVideoCI()
+        rgbHistogram = renderEngine.computeHistogram(for: ci)
+        videoScopes = renderEngine.computeVideoScopes(for: ci)
     }
 
     public func undo() {
@@ -815,7 +829,9 @@ public final class StudioViewModel {
         videoRenderVersion += 1
         guard let doc = activeVideoDocument else { return }
         if isVideoPlaying {
-            videoPipeline.prefetchAhead(document: doc, project: project, packageURL: packageURL, from: videoPlayhead, frameCount: 8)
+            videoPipeline.prefetchAhead(document: doc, project: project, packageURL: packageURL, from: videoPlayhead, frameCount: 8, useProxyMedia: useProxyMedia)
+        } else {
+            refreshVideoScopes()
         }
     }
 
@@ -1287,6 +1303,12 @@ public final class StudioViewModel {
     }
 
     public func beginPaintStroke(normalizedPoint: CGPoint) {
+        if activeImageTool == .marquee {
+            let topY = 1.0 - normalizedPoint.y
+            marqueeOriginTopLeft = CGPoint(x: normalizedPoint.x, y: topY)
+            activeSelectionRect = Rect2D(x: normalizedPoint.x, y: topY, width: 0.01, height: 0.01)
+            return
+        }
         guard let id = selectedLayerID else { return }
         if activeImageTool == .maskBrush {
             isMaskPainting = true
@@ -1320,6 +1342,15 @@ public final class StudioViewModel {
     }
 
     public func appendPaintPoint(normalizedPoint: CGPoint) {
+        if activeImageTool == .marquee, let origin = marqueeOriginTopLeft {
+            let curY = 1.0 - normalizedPoint.y
+            let minX = max(0, min(origin.x, normalizedPoint.x))
+            let maxX = min(1, max(origin.x, normalizedPoint.x))
+            let minY = max(0, min(origin.y, curY))
+            let maxY = min(1, max(origin.y, curY))
+            activeSelectionRect = Rect2D(x: minX, y: minY, width: max(0.01, maxX - minX), height: max(0.01, maxY - minY))
+            return
+        }
         guard let id = selectedLayerID else { return }
         if isMaskPainting {
             mutateWithoutRecording { proj in
@@ -1344,9 +1375,240 @@ public final class StudioViewModel {
     }
 
     public func endPaintStroke() {
+        if activeImageTool == .marquee {
+            marqueeOriginTopLeft = nil
+            return
+        }
         isMaskPainting = false
         activePaintStrokeID = nil
         commitInteractiveEdit()
+    }
+
+    public func distributeSelectedLayers(horizontal: Bool) {
+        guard selectedLayerIDs.count >= 3 else { return }
+        let ids = selectedLayerIDs
+        mutateProject(actionKey: horizontal ? "align.distributeH" : "align.distributeV") { proj in
+            let docIdx = proj.imageDocuments.firstIndex(where: { $0.id == proj.activeImageDocID }) ?? 0
+            guard docIdx < proj.imageDocuments.count else { return }
+            ImageMath.distributeLayers(ids: ids, horizontal: horizontal, in: &proj.imageDocuments[docIdx])
+        }
+    }
+
+    public func applyMaskFromSelection(inverted: Bool = false) {
+        guard let id = selectedLayerID, let sel = activeSelectionRect else { return }
+        let bottomLeftRect = Rect2D(
+            x: sel.x,
+            y: max(0, 1.0 - (sel.y + sel.height)),
+            width: sel.width,
+            height: sel.height
+        )
+        mutateProject(actionKey: "selection.mask") { proj in
+            updateLayerInProject(&proj, layerID: id) { layer in
+                layer.mask.kind = .rectangle
+                layer.mask.inverted = inverted
+                layer.mask.bounds = bottomLeftRect
+            }
+        }
+        activeSelectionRect = nil
+    }
+
+    public func cropToSelection() {
+        guard let sel = activeSelectionRect else { return }
+        mutateProject(actionKey: "selection.crop") { proj in
+            let docIdx = proj.imageDocuments.firstIndex(where: { $0.id == proj.activeImageDocID }) ?? 0
+            guard docIdx < proj.imageDocuments.count else { return }
+            ImageMath.cropDocument(&proj.imageDocuments[docIdx], toNormalizedRect: sel)
+        }
+        activeSelectionRect = nil
+        activeImageTool = .select
+        canvasPan = .zero
+    }
+
+    public func addPenAnchorPoint(normalizedPoint: CGPoint) {
+        let newPt = VectorPathPoint(
+            anchorX: normalizedPoint.x,
+            anchorY: normalizedPoint.y,
+            inX: max(0, normalizedPoint.x - 0.04),
+            inY: normalizedPoint.y,
+            outX: min(1, normalizedPoint.x + 0.04),
+            outY: normalizedPoint.y
+        )
+        if let penID = activePenLayerID,
+           activeImageDocument?.layers.contains(where: { $0.id == penID }) == true {
+            mutateProject(actionKey: "tool.pen") { proj in
+                updateLayerInProject(&proj, layerID: penID) { layer in
+                    var spec = layer.shapeSpec ?? ShapeSpec(kind: .bezierPath, fillColor: brushColor, strokeColor: .white, strokeWidth: 4, isClosedPath: false)
+                    spec.pathPoints.append(newPt)
+                    layer.shapeSpec = spec
+                }
+            }
+            selectedLayerID = penID
+        } else {
+            let layer = ImageLayer(
+                name: "Vector Path",
+                kind: .shape,
+                shapeSpec: ShapeSpec(
+                    kind: .bezierPath,
+                    fillColor: brushColor,
+                    strokeColor: .white,
+                    strokeWidth: 4,
+                    pathPoints: [newPt],
+                    isClosedPath: false
+                )
+            )
+            mutateProject(actionKey: "tool.pen") { proj in
+                let docIdx = proj.imageDocuments.firstIndex(where: { $0.id == proj.activeImageDocID }) ?? 0
+                proj.imageDocuments[docIdx].layers.append(layer)
+            }
+            activePenLayerID = layer.id
+            selectedLayerID = layer.id
+        }
+    }
+
+    public func finishPenPath(closed: Bool) {
+        guard let penID = activePenLayerID ?? selectedLayerID else {
+            activePenLayerID = nil
+            activeImageTool = .select
+            return
+        }
+        mutateProject(actionKey: "pen.finish") { proj in
+            updateLayerInProject(&proj, layerID: penID) { layer in
+                if var spec = layer.shapeSpec, spec.kind == .bezierPath {
+                    spec.isClosedPath = closed
+                    layer.shapeSpec = spec
+                }
+            }
+        }
+        activePenLayerID = nil
+        activeImageTool = .select
+    }
+
+    public func applyColorToken(_ token: ColorToken) {
+        brushColor = token.color
+        guard let id = selectedLayerID else { return }
+        mutateProject(actionKey: "tokens.section") { proj in
+            updateLayerInProject(&proj, layerID: id) { layer in
+                switch layer.kind {
+                case .shape:
+                    layer.shapeSpec?.fillColor = token.color
+                case .text:
+                    layer.textSpec?.color = token.color
+                case .model3D:
+                    layer.model3DSpec?.tintColor = token.color
+                default:
+                    break
+                }
+            }
+        }
+    }
+
+    public func addCurrentColorAsToken() {
+        let count = project.designTokens.colors.count + 1
+        let token = ColorToken(name: "Token \(count)", color: brushColor)
+        mutateProject(actionKey: "tokens.section") { proj in
+            proj.designTokens.colors.append(token)
+        }
+    }
+
+    public func copyLayerHandoffCode(swiftUI: Bool) {
+        guard let layer = selectedLayer else { return }
+        let code = swiftUI
+            ? DesignHandoffGenerator.swiftUISnippet(for: layer)
+            : DesignHandoffGenerator.cssSnippet(for: layer)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(code, forType: .string)
+        statusMessage = swiftUI ? "Copied SwiftUI snippet" : "Copied CSS snippet"
+    }
+
+    public func applySpeedRampPreset(_ preset: SpeedRampPreset) {
+        guard let clip = selectedVideoClip else { return }
+        let ramp = ClipSpeedMath.presetRamp(kind: preset, duration: clip.duration)
+        mutateProject(actionKey: "video.speedRamp") { proj in
+            let docIdx = proj.videoDocuments.firstIndex(where: { $0.id == proj.activeVideoDocID }) ?? 0
+            for tIdx in proj.videoDocuments[docIdx].tracks.indices {
+                if let cIdx = proj.videoDocuments[docIdx].tracks[tIdx].clips.firstIndex(where: { $0.id == clip.id }) {
+                    proj.videoDocuments[docIdx].tracks[tIdx].clips[cIdx].speedRamp = ramp
+                    return
+                }
+            }
+        }
+    }
+
+    public func insertFreezeFrameAtPlayhead() {
+        guard let doc = activeVideoDocument,
+              let cg = compositor.renderCGFrame(document: doc, project: project, packageURL: packageURL, at: videoPlayhead, useProxyMedia: false),
+              let pkg = try? ensureTemporaryPackageIfNeeded() else { return }
+        let tempPNG = FileManager.default.temporaryDirectory.appendingPathComponent("freeze-\(UUID().uuidString).png")
+        let rep = NSBitmapImageRep(cgImage: cg)
+        guard let data = rep.representation(using: .png, properties: [:]) else { return }
+        do {
+            try data.write(to: tempPNG, options: .atomic)
+            let entry = try ProjectPackageStore().importAsset(from: tempPNG, mediaKind: .image, into: pkg)
+            try? FileManager.default.removeItem(at: tempPNG)
+            let imgDoc = ImageDocument(
+                name: String(format: "Freeze %.1fs", videoPlayhead),
+                width: doc.width,
+                height: doc.height,
+                layers: [ImageLayer(name: "Frozen Frame", kind: .raster, assetID: entry.id)]
+            )
+            let freezeClip = VideoClip(
+                name: "Freeze Frame",
+                sourceKind: .imageDocument(imgDoc.id),
+                startTime: videoPlayhead,
+                duration: 2.0
+            )
+            mutateProject(actionKey: "video.freezeFrame") { proj in
+                proj.assets.append(entry)
+                proj.imageDocuments.append(imgDoc)
+                let vDocIdx = proj.videoDocuments.firstIndex(where: { $0.id == proj.activeVideoDocID }) ?? 0
+                if let tIdx = proj.videoDocuments[vDocIdx].tracks.firstIndex(where: { $0.kind == .video && !$0.isLocked }) {
+                    proj.videoDocuments[vDocIdx].tracks[tIdx].clips.append(freezeClip)
+                }
+            }
+            selectedVideoClipID = freezeClip.id
+        } catch {
+            statusMessage = error.localizedDescription
+        }
+    }
+
+    public func runAIAutoDuckMusic() {
+        guard let doc = activeAudioDocument, doc.tracks.count >= 2 else { return }
+        guard let voiceTrack = doc.tracks.first(where: { $0.kind == .audio && !$0.clips.isEmpty }) else {
+            statusMessage = "Import speech audio clip to auto-duck music"
+            return
+        }
+        guard let musicTrack = doc.tracks.first(where: { $0.id != voiceTrack.id && (!$0.clips.isEmpty || !$0.midiNotes.isEmpty) }) else {
+            return
+        }
+        guard let pkg = packageURL else { return }
+        let store = ProjectPackageStore()
+        let sr = 22050.0
+        let totalSamples = max(1, Int(ceil(doc.durationSeconds * sr)))
+        var voiceBuf = [Float](repeating: 0, count: totalSamples)
+        for clip in voiceTrack.clips {
+            guard let asset = project.asset(id: clip.assetID) else { continue }
+            let url = store.resolveAssetURL(asset, in: pkg)
+            guard let samples = audioEngine.readStereoSamples(from: url, targetSampleRate: sr) else { continue }
+            let startIdx = max(0, Int(clip.startTime * sr))
+            let trimIdx = max(0, Int(clip.trimIn * sr))
+            let len = Int(clip.duration * sr)
+            for i in 0..<len {
+                let dst = startIdx + i
+                let src = trimIdx + i
+                if dst >= totalSamples || src >= samples.left.count { break }
+                voiceBuf[dst] += samples.left[src]
+            }
+        }
+        let duckKeys = AudioDuckingEngine.computeDuckingKeyframes(voiceSamples: voiceBuf, sampleRate: sr)
+        guard !duckKeys.isEmpty else { return }
+        mutateProject(actionKey: "ai.autoDuck") { proj in
+            let dIdx = proj.audioDocuments.firstIndex(where: { $0.id == proj.activeAudioDocID }) ?? 0
+            if let tIdx = proj.audioDocuments[dIdx].tracks.firstIndex(where: { $0.id == musicTrack.id }) {
+                proj.audioDocuments[dIdx].tracks[tIdx].volumeAutomation = duckKeys
+            }
+        }
+        showAudioAutomation = true
+        statusMessage = "Applied \(duckKeys.count) auto-ducking keyframes"
     }
 
     public func sampleCanvasColor(atNormalizedPoint pt: CGPoint) {
@@ -2284,6 +2546,8 @@ public final class StudioViewModel {
         case .image:
             switch chars {
             case "v": activeImageTool = .select; return true
+            case "m": activeImageTool = .marquee; return true
+            case "p": activeImageTool = .pen; return true
             case "b": activeImageTool = .brush; return true
             case "e": activeImageTool = .eraser; return true
             case "i": activeImageTool = .eyedropper; return true
@@ -2304,6 +2568,10 @@ public final class StudioViewModel {
             }
 
         case .video:
+            if hasShift && chars == "f" {
+                insertFreezeFrameAtPlayhead()
+                return true
+            }
             switch keyCode {
             case 123: // Left Arrow: -1 frame
                 let fps = max(12.0, activeVideoDocument?.fps ?? 30.0)

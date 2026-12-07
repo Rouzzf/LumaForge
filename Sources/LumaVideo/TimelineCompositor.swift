@@ -123,8 +123,13 @@ public final class TimelineCompositor: @unchecked Sendable {
         timelineTime: Double,
         useProxyMedia: Bool
     ) -> CIImage? {
-        let localTime = timelineTime - clip.startTime
-        let sourceTime = clip.trimIn + (clip.isReversed ? max(0, clip.duration - localTime) : localTime) * max(0.1, clip.speed)
+        let localTime = max(0, timelineTime - clip.startTime)
+        let effectiveLocal = clip.isReversed ? max(0, clip.duration - localTime) : localTime
+        let sourceTime = clip.trimIn + ClipSpeedMath.sourceTime(
+            forLocalTime: effectiveLocal,
+            baseSpeed: clip.speed,
+            speedRamp: clip.speedRamp
+        )
 
         switch clip.sourceKind {
         case .videoAsset(let assetID):

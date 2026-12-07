@@ -356,4 +356,115 @@ public enum ImageMath {
             }
         }
     }
+
+    /// Evenly distributes 3 or more selected unlocked layers along the horizontal or vertical axis.
+    public static func distributeLayers(
+        ids: Set<UUID>,
+        horizontal: Bool,
+        in document: inout ImageDocument
+    ) {
+        let targetIndices = document.layers.indices.filter { idx in
+            let l = document.layers[idx]
+            return ids.contains(l.id) && !l.isLocked && l.kind != .adjustment
+        }
+        guard targetIndices.count >= 3 else { return }
+
+        let sorted = targetIndices.sorted { a, b in
+            horizontal
+                ? (document.layers[a].transform.x < document.layers[b].transform.x)
+                : (document.layers[a].transform.y < document.layers[b].transform.y)
+        }
+        let firstVal = horizontal ? document.layers[sorted[0]].transform.x : document.layers[sorted[0]].transform.y
+        let lastVal = horizontal ? document.layers[sorted[sorted.count - 1]].transform.x : document.layers[sorted[sorted.count - 1]].transform.y
+        let step = (lastVal - firstVal) / Double(sorted.count - 1)
+
+        for (i, idx) in sorted.enumerated() {
+            let pos = firstVal + Double(i) * step
+            if horizontal {
+                document.layers[idx].transform.x = pos
+            } else {
+                document.layers[idx].transform.y = pos
+            }
+        }
+    }
+}
+
+public enum DesignHandoffGenerator {
+    public static func swiftUISnippet(for layer: ImageLayer) -> String {
+        switch layer.kind {
+        case .shape:
+            let s = layer.shapeSpec ?? ShapeSpec()
+            let fc = s.fillColor
+            let fillStr = String(format: "Color(red: %.3f, green: %.3f, blue: %.3f, opacity: %.2f)", fc.r, fc.g, fc.b, fc.a)
+            let cr = s.kind == .ellipse ? "Circle()" : String(format: "RoundedRectangle(cornerRadius: %.0f)", s.kind == .rectangle ? 0 : s.cornerRadius)
+            return """
+            // \(layer.name)
+            \(cr)
+                .fill(\(fillStr))
+                .frame(width: \(Int(s.width)), height: \(Int(s.height)))
+                .opacity(\(String(format: "%.2f", layer.opacity)))
+            """
+        case .text:
+            let t = layer.textSpec ?? TextStyleSpec()
+            let tc = t.color
+            return """
+            // \(layer.name)
+            Text("\(t.text.replacingOccurrences(of: "\n", with: "\\n"))")
+                .font(.system(size: \(Int(t.fontSize)), weight: .bold))
+                .foregroundStyle(Color(red: \(String(format: "%.3f", tc.r)), green: \(String(format: "%.3f", tc.g)), blue: \(String(format: "%.3f", tc.b))))
+                .opacity(\(String(format: "%.2f", layer.opacity)))
+            """
+        default:
+            return """
+            // \(layer.name)
+            Image("\(layer.name)")
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .opacity(\(String(format: "%.2f", layer.opacity)))
+            """
+        }
+    }
+
+    public static func cssSnippet(for layer: ImageLayer) -> String {
+        switch layer.kind {
+        case .shape:
+            let s = layer.shapeSpec ?? ShapeSpec()
+            return """
+            /* \(layer.name) */
+            .layer {
+              width: \(Int(s.width))px;
+              height: \(Int(s.height))px;
+              border-radius: \(s.kind == .ellipse ? "50%" : "\(Int(s.kind == .rectangle ? 0 : s.cornerRadius))px");
+              background: \(rgbaCSS(s.fillColor));
+              opacity: \(String(format: "%.2f", layer.opacity));
+            }
+            """
+        case .text:
+            let t = layer.textSpec ?? TextStyleSpec()
+            return """
+            /* \(layer.name) */
+            .text-layer {
+              font-size: \(Int(t.fontSize))px;
+              color: \(rgbaCSS(t.color));
+              letter-spacing: \(String(format: "%.1f", t.letterSpacing))px;
+              opacity: \(String(format: "%.2f", layer.opacity));
+            }
+            """
+        default:
+            return """
+            /* \(layer.name) */
+            .layer {
+              opacity: \(String(format: "%.2f", layer.opacity));
+              transform: translate(\(Int(layer.transform.x))px, \(Int(-layer.transform.y))px) rotate(\(String(format: "%.1f", layer.transform.rotationZ))deg);
+            }
+            """
+        }
+    }
+
+    private static func rgbaCSS(_ c: ColorRGBA) -> String {
+        let r = Int((c.r * 255).rounded())
+        let g = Int((c.g * 255).rounded())
+        let b = Int((c.b * 255).rounded())
+        return String(format: "rgba(%d, %d, %d, %.2f)", r, g, b, c.a)
+    }
 }

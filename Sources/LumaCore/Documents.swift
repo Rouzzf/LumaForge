@@ -58,6 +58,32 @@ public enum ShapePrimitiveKind: String, Codable, CaseIterable, Sendable {
     case polygon
     case line
     case arrow
+    case bezierPath
+}
+
+public struct VectorPathPoint: Codable, Equatable, Hashable, Sendable {
+    public var anchorX: Double
+    public var anchorY: Double
+    public var inX: Double
+    public var inY: Double
+    public var outX: Double
+    public var outY: Double
+
+    public init(
+        anchorX: Double,
+        anchorY: Double,
+        inX: Double? = nil,
+        inY: Double? = nil,
+        outX: Double? = nil,
+        outY: Double? = nil
+    ) {
+        self.anchorX = anchorX
+        self.anchorY = anchorY
+        self.inX = inX ?? anchorX
+        self.inY = inY ?? anchorY
+        self.outX = outX ?? anchorX
+        self.outY = outY ?? anchorY
+    }
 }
 
 public struct ShapeSpec: Codable, Equatable, Hashable, Sendable {
@@ -70,6 +96,8 @@ public struct ShapeSpec: Codable, Equatable, Hashable, Sendable {
     public var cornerRadius: Double
     public var width: Double
     public var height: Double
+    public var pathPoints: [VectorPathPoint]
+    public var isClosedPath: Bool
 
     public init(
         kind: ShapePrimitiveKind = .roundedRectangle,
@@ -80,7 +108,9 @@ public struct ShapeSpec: Codable, Equatable, Hashable, Sendable {
         strokeWidth: Double = 0,
         cornerRadius: Double = 24,
         width: Double = 420,
-        height: Double = 260
+        height: Double = 260,
+        pathPoints: [VectorPathPoint] = [],
+        isClosedPath: Bool = true
     ) {
         self.kind = kind
         self.fillColor = fillColor
@@ -91,6 +121,23 @@ public struct ShapeSpec: Codable, Equatable, Hashable, Sendable {
         self.cornerRadius = cornerRadius
         self.width = width
         self.height = height
+        self.pathPoints = pathPoints
+        self.isClosedPath = isClosedPath
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try c.decode(ShapePrimitiveKind.self, forKey: .kind)
+        fillColor = try c.decode(ColorRGBA.self, forKey: .fillColor)
+        secondaryColor = try c.decodeIfPresent(ColorRGBA.self, forKey: .secondaryColor)
+        useGradient = try c.decodeIfPresent(Bool.self, forKey: .useGradient) ?? false
+        strokeColor = try c.decodeIfPresent(ColorRGBA.self, forKey: .strokeColor) ?? .white
+        strokeWidth = try c.decodeIfPresent(Double.self, forKey: .strokeWidth) ?? 0
+        cornerRadius = try c.decodeIfPresent(Double.self, forKey: .cornerRadius) ?? 24
+        width = try c.decodeIfPresent(Double.self, forKey: .width) ?? 420
+        height = try c.decodeIfPresent(Double.self, forKey: .height) ?? 260
+        pathPoints = try c.decodeIfPresent([VectorPathPoint].self, forKey: .pathPoints) ?? []
+        isClosedPath = try c.decodeIfPresent(Bool.self, forKey: .isClosedPath) ?? true
     }
 }
 
@@ -504,6 +551,7 @@ public struct VideoClip: Codable, Equatable, Hashable, Sendable, Identifiable {
     public var transitionOut: TransitionSpec?
     public var audioGainDB: Double
     public var keyframes: ClipKeyframes
+    public var speedRamp: [Keyframe<Double>]
 
     public init(
         id: UUID = UUID(),
@@ -522,7 +570,8 @@ public struct VideoClip: Codable, Equatable, Hashable, Sendable, Identifiable {
         transitionIn: TransitionSpec? = nil,
         transitionOut: TransitionSpec? = nil,
         audioGainDB: Double = 0,
-        keyframes: ClipKeyframes = .empty
+        keyframes: ClipKeyframes = .empty,
+        speedRamp: [Keyframe<Double>] = []
     ) {
         self.id = id
         self.name = name
@@ -541,6 +590,7 @@ public struct VideoClip: Codable, Equatable, Hashable, Sendable, Identifiable {
         self.transitionOut = transitionOut
         self.audioGainDB = audioGainDB
         self.keyframes = keyframes
+        self.speedRamp = speedRamp
     }
 
     public init(from decoder: Decoder) throws {
@@ -562,6 +612,7 @@ public struct VideoClip: Codable, Equatable, Hashable, Sendable, Identifiable {
         transitionOut = try c.decodeIfPresent(TransitionSpec.self, forKey: .transitionOut)
         audioGainDB = try c.decodeIfPresent(Double.self, forKey: .audioGainDB) ?? 0
         keyframes = try c.decodeIfPresent(ClipKeyframes.self, forKey: .keyframes) ?? .empty
+        speedRamp = try c.decodeIfPresent([Keyframe<Double>].self, forKey: .speedRamp) ?? []
     }
 }
 
@@ -668,6 +719,35 @@ public struct VideoDocument: Codable, Equatable, Hashable, Sendable, Identifiabl
     }
 }
 
+public struct ColorToken: Codable, Equatable, Hashable, Sendable, Identifiable {
+    public var id: UUID
+    public var name: String
+    public var color: ColorRGBA
+
+    public init(id: UUID = UUID(), name: String, color: ColorRGBA) {
+        self.id = id
+        self.name = name
+        self.color = color
+    }
+}
+
+public struct DesignTokenLibrary: Codable, Equatable, Hashable, Sendable {
+    public var colors: [ColorToken]
+
+    public init(colors: [ColorToken]) {
+        self.colors = colors
+    }
+
+    public static let starterDefaults = DesignTokenLibrary(colors: [
+        ColorToken(name: "Primary Blue", color: ColorRGBA(r: 0.16, g: 0.52, b: 1.0, a: 1.0)),
+        ColorToken(name: "Electric Purple", color: ColorRGBA(r: 0.56, g: 0.24, b: 0.94, a: 1.0)),
+        ColorToken(name: "Cyan Accent", color: ColorRGBA(r: 0.20, g: 0.84, b: 0.96, a: 1.0)),
+        ColorToken(name: "Coral Alert", color: ColorRGBA(r: 0.96, g: 0.36, b: 0.34, a: 1.0)),
+        ColorToken(name: "Surface Dark", color: ColorRGBA(r: 0.08, g: 0.10, b: 0.15, a: 1.0)),
+        ColorToken(name: "Pure White", color: .white)
+    ])
+}
+
 // MARK: - Root Project Container
 
 public struct LumaProject: Codable, Equatable, Sendable, Identifiable {
@@ -686,6 +766,7 @@ public struct LumaProject: Codable, Equatable, Sendable, Identifiable {
     public var activeImageDocID: UUID?
     public var activeAudioDocID: UUID?
     public var activeVideoDocID: UUID?
+    public var designTokens: DesignTokenLibrary
 
     public init(
         schemaVersion: Int = LumaProject.currentSchemaVersion,
@@ -700,7 +781,8 @@ public struct LumaProject: Codable, Equatable, Sendable, Identifiable {
         videoDocuments: [VideoDocument] = [],
         activeImageDocID: UUID? = nil,
         activeAudioDocID: UUID? = nil,
-        activeVideoDocID: UUID? = nil
+        activeVideoDocID: UUID? = nil,
+        designTokens: DesignTokenLibrary = .starterDefaults
     ) {
         self.schemaVersion = schemaVersion
         self.id = id
@@ -715,6 +797,25 @@ public struct LumaProject: Codable, Equatable, Sendable, Identifiable {
         self.activeImageDocID = activeImageDocID
         self.activeAudioDocID = activeAudioDocID
         self.activeVideoDocID = activeVideoDocID
+        self.designTokens = designTokens
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try c.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? LumaProject.currentSchemaVersion
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        createdAt = try c.decode(Date.self, forKey: .createdAt)
+        updatedAt = try c.decode(Date.self, forKey: .updatedAt)
+        activeMode = try c.decode(StudioMode.self, forKey: .activeMode)
+        assets = try c.decodeIfPresent([AssetEntry].self, forKey: .assets) ?? []
+        imageDocuments = try c.decodeIfPresent([ImageDocument].self, forKey: .imageDocuments) ?? []
+        audioDocuments = try c.decodeIfPresent([AudioDocument].self, forKey: .audioDocuments) ?? []
+        videoDocuments = try c.decodeIfPresent([VideoDocument].self, forKey: .videoDocuments) ?? []
+        activeImageDocID = try c.decodeIfPresent(UUID.self, forKey: .activeImageDocID)
+        activeAudioDocID = try c.decodeIfPresent(UUID.self, forKey: .activeAudioDocID)
+        activeVideoDocID = try c.decodeIfPresent(UUID.self, forKey: .activeVideoDocID)
+        designTokens = try c.decodeIfPresent(DesignTokenLibrary.self, forKey: .designTokens) ?? .starterDefaults
     }
 
     public func imageDocument(id: UUID) -> ImageDocument? {

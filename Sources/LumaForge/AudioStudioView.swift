@@ -166,6 +166,7 @@ struct AudioStudioView: View {
 
             Menu {
                 Button(vm.l10n.t("ai.removeSilence")) { vm.runAIRemoveSilence() }
+                Button(vm.l10n.t("ai.autoDuck")) { vm.runAIAutoDuckMusic() }
                 Button(vm.l10n.t("ai.detectBeats")) { vm.runAIDetectBeats() }
                 Divider()
                 ForEach(MusicMood.allCases) { mood in

@@ -5,9 +5,23 @@ import LumaRender
 import LumaVideo
 import SwiftUI
 
+private enum ImageExportChoice: String, CaseIterable, Identifiable {
+    case png, jpeg, tiff, heic, webp, bmp, pdf, svg, multiScale
+
+    var id: String { rawValue }
+
+    var ext: String {
+        switch self {
+        case .svg: return "svg"
+        case .multiScale: return "png"
+        default: return rawValue
+        }
+    }
+}
+
 struct ExportSheetView: View {
     @Bindable var vm: StudioViewModel
-    @State private var imageFormat: ImageExportFormat = .png
+    @State private var imageChoice: ImageExportChoice = .png
     @State private var imageQuality: Double = 0.92
     @State private var audioFormat: AudioExportFormat = .wav
     @State private var targetLUFS: Double = -14.0
@@ -28,12 +42,16 @@ struct ExportSheetView: View {
 
             switch vm.project.activeMode {
             case .image:
-                Picker(vm.l10n.t("export.format"), selection: $imageFormat) {
-                    ForEach(ImageExportFormat.allCases) { f in
-                        Text(f.rawValue.uppercased()).tag(f)
+                Picker(vm.l10n.t("export.format"), selection: $imageChoice) {
+                    ForEach(ImageExportChoice.allCases) { f in
+                        switch f {
+                        case .svg: Text(vm.l10n.t("export.svg")).tag(f)
+                        case .multiScale: Text(vm.l10n.t("export.multiScale")).tag(f)
+                        default: Text(f.rawValue.uppercased()).tag(f)
+                        }
                     }
                 }
-                if imageFormat == .jpeg || imageFormat == .heic || imageFormat == .webp {
+                if imageChoice == .jpeg || imageChoice == .heic || imageChoice == .webp {
                     LabeledSliderRow(vm.l10n.t("export.quality"), value: $imageQuality, in: 0.2...1.0)
                 }
 
@@ -100,7 +118,7 @@ struct ExportSheetView: View {
         let panel = NSSavePanel()
         switch vm.project.activeMode {
         case .image:
-            panel.nameFieldStringValue = "\(vm.activeImageDocument?.name ?? "Image").\(imageFormat.fileExtension)"
+            panel.nameFieldStringValue = "\(vm.activeImageDocument?.name ?? "Image").\(imageChoice.ext)"
         case .audio:
             panel.nameFieldStringValue = "\(vm.activeAudioDocument?.name ?? "AudioMix").\(audioFormat.fileExtension)"
         case .video:
@@ -113,8 +131,18 @@ struct ExportSheetView: View {
         case .image:
             guard let doc = vm.activeImageDocument else { return }
             do {
-                try vm.renderEngine.exportImage(document: doc, project: vm.project, packageURL: vm.packageURL, format: imageFormat, quality: imageQuality, to: dest)
-                statusText = "\(vm.l10n.t("export.success")): \(dest.lastPathComponent)"
+                switch imageChoice {
+                case .svg:
+                    try SVGExporter.export(document: doc, to: dest)
+                    statusText = "\(vm.l10n.t("export.success")): \(dest.lastPathComponent)"
+                case .multiScale:
+                    let urls = try vm.renderEngine.exportMultiScaleAssets(document: doc, project: vm.project, packageURL: vm.packageURL, toBaseURL: dest)
+                    statusText = "\(vm.l10n.t("export.success")): \(urls.map(\.lastPathComponent).joined(separator: ", "))"
+                default:
+                    let fmt = ImageExportFormat(rawValue: imageChoice.rawValue) ?? .png
+                    try vm.renderEngine.exportImage(document: doc, project: vm.project, packageURL: vm.packageURL, format: fmt, quality: imageQuality, to: dest)
+                    statusText = "\(vm.l10n.t("export.success")): \(dest.lastPathComponent)"
+                }
             } catch {
                 statusText = error.localizedDescription
             }

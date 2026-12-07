@@ -177,3 +177,66 @@ public enum KeyframeEvaluator {
         return true
     }
 }
+
+public enum SpeedRampPreset: String, CaseIterable, Codable, Sendable, Identifiable {
+    case constant
+    case slowMoDip
+    case rampUp
+    case bulletTime
+
+    public var id: String { rawValue }
+}
+
+public enum ClipSpeedMath {
+    /// Integrates variable speed curve `v(t)` from `0` to `localTime` via trapezoidal rule to compute source asset time.
+    public static func sourceTime(
+        forLocalTime localTime: Double,
+        baseSpeed: Double,
+        speedRamp: [Keyframe<Double>],
+        steps: Int = 32
+    ) -> Double {
+        let tEnd = max(0, localTime)
+        let clampedBase = max(0.1, baseSpeed)
+        guard !speedRamp.isEmpty else {
+            return tEnd * clampedBase
+        }
+        let n = max(4, steps)
+        let dt = tEnd / Double(n)
+        var acc = 0.0
+        var prevSpeed = max(0.1, KeyframeEvaluator.evaluate(speedRamp, at: 0, fallback: clampedBase))
+        for i in 1...n {
+            let t = Double(i) * dt
+            let curSpeed = max(0.1, KeyframeEvaluator.evaluate(speedRamp, at: t, fallback: clampedBase))
+            acc += 0.5 * (prevSpeed + curSpeed) * dt
+            prevSpeed = curSpeed
+        }
+        return acc
+    }
+
+    public static func presetRamp(kind: SpeedRampPreset, duration: Double) -> [Keyframe<Double>] {
+        let d = max(0.5, duration)
+        switch kind {
+        case .constant:
+            return []
+        case .slowMoDip:
+            return [
+                Keyframe(time: 0.0, value: 1.6, easing: EasingCurve(preset: .easeInOut)),
+                Keyframe(time: d * 0.35, value: 0.35, easing: EasingCurve(preset: .easeInOut)),
+                Keyframe(time: d * 0.65, value: 0.35, easing: EasingCurve(preset: .easeInOut)),
+                Keyframe(time: d, value: 1.6, easing: EasingCurve(preset: .linear))
+            ]
+        case .rampUp:
+            return [
+                Keyframe(time: 0.0, value: 0.4, easing: EasingCurve(preset: .easeIn)),
+                Keyframe(time: d, value: 2.2, easing: EasingCurve(preset: .linear))
+            ]
+        case .bulletTime:
+            return [
+                Keyframe(time: 0.0, value: 2.5, easing: EasingCurve(preset: .easeOut)),
+                Keyframe(time: d * 0.25, value: 0.25, easing: EasingCurve(preset: .hold)),
+                Keyframe(time: d * 0.75, value: 0.25, easing: EasingCurve(preset: .easeIn)),
+                Keyframe(time: d, value: 2.5, easing: EasingCurve(preset: .linear))
+            ]
+        }
+    }
+}

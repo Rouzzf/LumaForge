@@ -118,6 +118,13 @@ struct VideoStudioView: View {
             ) {
                 vm.captureVideoFrameToImageStudio()
             }
+            StudioIconButton(
+                systemImage: "snowflake",
+                size: 24,
+                helpText: "\(vm.l10n.t("video.freezeFrame")) (⇧F)"
+            ) {
+                vm.insertFreezeFrameAtPlayhead()
+            }
 
             Divider().frame(height: 14)
 
@@ -396,6 +403,17 @@ struct VideoStudioView: View {
             LabeledSliderRow(vm.l10n.t("video.speed"), value: binding.speed, in: 0.25...4.0, defaultValue: 1.0, format: "%.2fx")
 
             HStack {
+                Text(vm.l10n.t("video.speedRamp")).font(.system(size: 11)).foregroundStyle(.secondary)
+                Spacer()
+                Menu(clip.speedRamp.isEmpty ? "Constant" : "\(clip.speedRamp.count) pts") {
+                    ForEach(SpeedRampPreset.allCases) { preset in
+                        Button(preset.rawValue) { vm.applySpeedRampPreset(preset) }
+                    }
+                }
+                .controlSize(.small)
+            }
+
+            HStack {
                 Text(vm.l10n.t("video.transitionIn")).font(.system(size: 11)).foregroundStyle(.secondary)
                 Spacer()
                 Picker("", selection: Binding(
@@ -476,7 +494,12 @@ struct VideoStudioView: View {
                 .frame(height: 54)
         }
 
-        ColorGradingSection(l10n: vm.l10n, adjustments: binding.colorAdjustments)
+        ColorGradingSection(
+            l10n: vm.l10n,
+            adjustments: binding.colorAdjustments,
+            histogram: vm.rgbHistogram,
+            scopes: vm.videoScopes
+        )
 
         VisualEffectsSection(
             l10n: vm.l10n,

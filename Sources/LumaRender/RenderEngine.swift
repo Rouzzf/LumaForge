@@ -29,6 +29,26 @@ public struct RGBHistogramData: Equatable, Sendable {
     )
 }
 
+public struct VideoScopesData: Equatable, Sendable {
+    public let columns: Int
+    public let bins: Int
+    public let luma: [[Float]]
+    public let red: [[Float]]
+    public let green: [[Float]]
+    public let blue: [[Float]]
+
+    public init(columns: Int, bins: Int, luma: [[Float]], red: [[Float]], green: [[Float]], blue: [[Float]]) {
+        self.columns = columns
+        self.bins = bins
+        self.luma = luma
+        self.red = red
+        self.green = green
+        self.blue = blue
+    }
+
+    public static let empty = VideoScopesData(columns: 48, bins: 24, luma: [], red: [], green: [], blue: [])
+}
+
 public enum ImageExportFormat: String, CaseIterable, Sendable, Identifiable {
     case png
     case jpeg
@@ -273,6 +293,88 @@ public final class RenderEngine: @unchecked Sendable {
         guard CGImageDestinationFinalize(dest) else {
             throw NSError(domain: "LumaRender", code: 12, userInfo: [NSLocalizedDescriptionKey: "Failed to finalize image file"])
         }
+    }
+
+    /// Exports `@1x`, `@2x`, `@3x` UI asset slices (`name.png`, `name@2x.png`, `name@3x.png`).
+    @discardableResult
+    public func exportMultiScaleAssets(
+        document: ImageDocument,
+        project: LumaProject? = nil,
+        packageURL: URL? = nil,
+        scales: [Int] = [1, 2, 3],
+        toBaseURL baseURL: URL
+    ) throws -> [URL] {
+        let dir = baseURL.deletingLastPathComponent()
+        let stem = baseURL.deletingPathExtension().lastPathComponent
+        let ext = baseURL.pathExtension.isEmpty ? "png" : baseURL.pathExtension
+        var exported: [URL] = []
+
+        for scale in scales where scale >= 1 {
+            let suffix = scale == 1 ? "" : "@\(scale)x"
+            let outURL = dir.appendingPathComponent("\(stem)\(suffix).\(ext)")
+            guard let cg = renderCGImage(document: document, project: project, packageURL: packageURL, scale: Double(scale)) else {
+                throw NSError(domain: "LumaRender", code: 14, userInfo: [NSLocalizedDescriptionKey: "Failed to render @\(scale)x image"])
+            }
+            guard let dest = CGImageDestinationCreateWithURL(outURL as CFURL, UTType.png.identifier as CFString, 1, nil) else {
+                throw NSError(domain: "LumaRender", code: 15, userInfo: [NSLocalizedDescriptionKey: "Failed to create @\(scale)x destination"])
+            }
+            CGImageDestinationAddImage(dest, cg, nil)
+            guard CGImageDestinationFinalize(dest) else {
+                throw NSError(domain: "LumaRender", code: 16, userInfo: [NSLocalizedDescriptionKey: "Failed to finalize @\(scale)x file"])
+            }
+            exported.append(outURL)
+        }
+        return exported
+    }
+
+    /// Computes broadcast Luma Waveform & RGB Parade scope columns for color grading.
+    public func computeVideoScopes(for image: CIImage, columns: Int = 48, bins: Int = 24) -> VideoScopesData {
+        let extent = image.extent
+        guard !extent.isInfinite, extent.width >= 1, extent.height >= 1 else {
+            return .empty
+        }
+        let cols = max(16, columns)
+        let numBins = max(12, bins)
+        let sx = CGFloat(cols) / max(1, extent.width)
+        let sy = CGFloat(cols) / max(1, extent.height)
+        let sampled = image
+            .transformed(by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY))
+            .transformed(by: CGAffineTransform(scaleX: sx, y: sy))
+
+        var pixels = [UInt8](repeating: 0, count: cols * cols * 4)
+        let cs = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        ciContext.render(sampled, toBitmap: &pixels, rowBytes: cols * 4, bounds: CGRect(x: 0, y: 0, width: cols, height: cols), format: .RGBA8, colorSpace: cs)
+
+        var lumaGrid = Array(repeating: [Float](repeating: 0, count: numBins), count: cols)
+        var redGrid = Array(repeating: [Float](repeating: 0, count: numBins), count: cols)
+        var greenGrid = Array(repeating: [Float](repeating: 0, count: numBins), count: cols)
+        var blueGrid = Array(repeating: [Float](repeating: 0, count: numBins), count: cols)
+
+        let scale = Float(numBins - 1) / 255.0
+        for row in 0..<cols {
+            for col in 0..<cols {
+                let idx = (row * cols + col) * 4
+                let r = Int((Float(pixels[idx]) * scale).rounded())
+                let g = Int((Float(pixels[idx + 1]) * scale).rounded())
+                let b = Int((Float(pixels[idx + 2]) * scale).rounded())
+                let y = Int(((0.2126 * Float(pixels[idx]) + 0.7152 * Float(pixels[idx + 1]) + 0.0722 * Float(pixels[idx + 2])) * scale).rounded())
+                redGrid[col][max(0, min(numBins - 1, r))] += 1
+                greenGrid[col][max(0, min(numBins - 1, g))] += 1
+                blueGrid[col][max(0, min(numBins - 1, b))] += 1
+                lumaGrid[col][max(0, min(numBins - 1, y))] += 1
+            }
+        }
+
+        let norm = Float(max(4, cols / 4))
+        for col in 0..<cols {
+            for bin in 0..<numBins {
+                lumaGrid[col][bin] = min(1.0, lumaGrid[col][bin] / norm)
+                redGrid[col][bin] = min(1.0, redGrid[col][bin] / norm)
+                greenGrid[col][bin] = min(1.0, greenGrid[col][bin] / norm)
+                blueGrid[col][bin] = min(1.0, blueGrid[col][bin] / norm)
+            }
+        }
+        return VideoScopesData(columns: cols, bins: numBins, luma: lumaGrid, red: redGrid, green: greenGrid, blue: blueGrid)
     }
 
     /// Generates a normalized 64-bin RGB + Luminance histogram for real-time color scopes.
@@ -662,9 +764,36 @@ public final class RenderEngine: @unchecked Sendable {
             path.move(to: CGPoint(x: rect.maxX - head, y: rect.midY + head))
             path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
             path.addLine(to: CGPoint(x: rect.maxX - head, y: rect.midY - head))
+        case .bezierPath:
+            let pts = spec.pathPoints
+            if !pts.isEmpty {
+                let toPt: (Double, Double) -> CGPoint = { nx, ny in
+                    CGPoint(x: nx * CGFloat(w), y: ny * CGFloat(h))
+                }
+                path.move(to: toPt(pts[0].anchorX, pts[0].anchorY))
+                for i in 1..<pts.count {
+                    let prev = pts[i - 1]
+                    let cur = pts[i]
+                    path.addCurve(
+                        to: toPt(cur.anchorX, cur.anchorY),
+                        control1: toPt(prev.outX, prev.outY),
+                        control2: toPt(cur.inX, cur.inY)
+                    )
+                }
+                if spec.isClosedPath && pts.count >= 2 {
+                    let last = pts[pts.count - 1]
+                    let first = pts[0]
+                    path.addCurve(
+                        to: toPt(first.anchorX, first.anchorY),
+                        control1: toPt(last.outX, last.outY),
+                        control2: toPt(first.inX, first.inY)
+                    )
+                    path.closeSubpath()
+                }
+            }
         }
 
-        if spec.kind == .line || spec.kind == .arrow {
+        if spec.kind == .line || spec.kind == .arrow || (spec.kind == .bezierPath && !spec.isClosedPath) {
             ctx.addPath(path)
             ctx.setStrokeColor(cgColor(spec.fillColor))
             ctx.setLineWidth(max(4.0, CGFloat(spec.strokeWidth)))

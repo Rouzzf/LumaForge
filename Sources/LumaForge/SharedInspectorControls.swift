@@ -81,6 +81,75 @@ struct LabeledSliderRow: View {
     }
 }
 
+struct ProVideoScopeView: View {
+    let l10n: LocalizationManager
+    let histogram: RGBHistogramData
+    var scopes: VideoScopesData? = nil
+    @State private var mode: Int = 0 // 0=Histogram, 1=Waveform, 2=Parade
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Picker("", selection: $mode) {
+                Text(l10n.t("scope.histogram")).tag(0)
+                Text(l10n.t("scope.waveform")).tag(1)
+                Text(l10n.t("scope.parade")).tag(2)
+            }
+            .pickerStyle(.segmented)
+            .controlSize(.mini)
+
+            if mode == 0 || scopes == nil {
+                RGBHistogramView(histogram: histogram)
+            } else if let s = scopes {
+                ScopeGridCanvas(scopes: s, showParade: mode == 2)
+                    .frame(height: 68)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(Color.black.opacity(0.4)))
+            }
+        }
+    }
+}
+
+private struct ScopeGridCanvas: View {
+    let scopes: VideoScopesData
+    let showParade: Bool
+
+    var body: some View {
+        Canvas { ctx, size in
+            guard scopes.columns > 0, scopes.bins > 0, !scopes.luma.isEmpty else { return }
+            if !showParade {
+                let cw = size.width / CGFloat(scopes.columns)
+                let bh = size.height / CGFloat(scopes.bins)
+                for c in 0..<scopes.columns {
+                    for b in 0..<scopes.bins {
+                        let d = scopes.luma[c][b]
+                        if d < 0.04 { continue }
+                        let rect = CGRect(x: CGFloat(c) * cw, y: size.height - CGFloat(b + 1) * bh, width: ceil(cw), height: ceil(bh))
+                        ctx.fill(Path(rect), with: .color(Color.green.opacity(Double(min(1, d * 1.4)))))
+                    }
+                }
+            } else {
+                let thirdW = size.width / 3.0
+                let cw = thirdW / CGFloat(scopes.columns)
+                let bh = size.height / CGFloat(scopes.bins)
+                let channels: [([[Float]], Color, CGFloat)] = [
+                    (scopes.red, .red, 0),
+                    (scopes.green, .green, thirdW),
+                    (scopes.blue, .blue, thirdW * 2)
+                ]
+                for (grid, color, xOffset) in channels where !grid.isEmpty {
+                    for c in 0..<scopes.columns {
+                        for b in 0..<scopes.bins {
+                            let d = grid[c][b]
+                            if d < 0.04 { continue }
+                            let rect = CGRect(x: xOffset + CGFloat(c) * cw, y: size.height - CGFloat(b + 1) * bh, width: ceil(cw), height: ceil(bh))
+                            ctx.fill(Path(rect), with: .color(color.opacity(Double(min(1, d * 1.5)))))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 struct RGBHistogramView: View {
     let histogram: RGBHistogramData
 
@@ -222,13 +291,13 @@ struct ColorGradingSection: View {
     let l10n: LocalizationManager
     @Binding var adjustments: ColorAdjustments
     var histogram: RGBHistogramData? = nil
+    var scopes: VideoScopesData? = nil
     var onLoadLUT: (() -> Void)? = nil
 
     var body: some View {
         InspectorCard(title: l10n.t("color.section"), initiallyExpanded: false) {
             if let histogram {
-                Text(l10n.t("scope.histogram")).font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
-                RGBHistogramView(histogram: histogram)
+                ProVideoScopeView(l10n: l10n, histogram: histogram, scopes: scopes)
             }
 
             LabeledSliderRow(l10n.t("color.exposure"), value: $adjustments.exposure, in: -2.5...2.5, defaultValue: 0)

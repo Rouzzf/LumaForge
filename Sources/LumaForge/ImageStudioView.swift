@@ -51,9 +51,9 @@ struct ImageStudioView: View {
                             pan: vm.canvasPan,
                             renderVersion: vm.imageRenderVersion,
                             docSize: CGSize(width: docW, height: docH),
-                            isPaintMode: vm.activeImageTool == .brush || vm.activeImageTool == .eraser || vm.activeImageTool == .maskBrush,
-                            isTapOnlyMode: vm.activeImageTool == .eyedropper,
-                            cursorMode: (vm.activeImageTool == .eyedropper ? .eyedropper : ((vm.activeImageTool == .brush || vm.activeImageTool == .eraser || vm.activeImageTool == .maskBrush) ? .crosshair : .arrow)),
+                            isPaintMode: vm.activeImageTool == .brush || vm.activeImageTool == .eraser || vm.activeImageTool == .maskBrush || vm.activeImageTool == .marquee,
+                            isTapOnlyMode: vm.activeImageTool == .eyedropper || vm.activeImageTool == .pen,
+                            cursorMode: (vm.activeImageTool == .eyedropper ? .eyedropper : ((vm.activeImageTool == .brush || vm.activeImageTool == .eraser || vm.activeImageTool == .maskBrush || vm.activeImageTool == .marquee || vm.activeImageTool == .pen) ? .crosshair : .arrow)),
                             onZoomDelta: { delta in
                                 vm.canvasZoom = max(0.2, min(4.0, vm.canvasZoom + delta))
                             },
@@ -63,6 +63,8 @@ struct ImageStudioView: View {
                             onTapNormalized: { pt in
                                 if vm.activeImageTool == .eyedropper {
                                     vm.sampleCanvasColor(atNormalizedPoint: pt)
+                                } else if vm.activeImageTool == .pen {
+                                    vm.addPenAnchorPoint(normalizedPoint: pt)
                                 } else {
                                     vm.editingTextInline = false
                                     vm.hitTestAndSelectLayer(normalizedPoint: pt)
@@ -102,6 +104,49 @@ struct ImageStudioView: View {
                         if vm.showCanvasGrid {
                             CanvasGridOverlay()
                                 .allowsHitTesting(false)
+                        }
+
+                        // Marquee Marching-Ants Selection Overlay
+                        if let sel = vm.activeSelectionRect, !vm.showBeforeAfter {
+                            let ptScale = min(geo.size.width / docW, geo.size.height / docH) * 0.90 * vm.canvasZoom
+                            let ptDrawW = docW * ptScale
+                            let ptDrawH = docH * ptScale
+                            let ptDx = (geo.size.width - ptDrawW) * 0.5 + vm.canvasPan.width
+                            let ptTopY = (geo.size.height - ptDrawH) * 0.5 + vm.canvasPan.height
+                            let sRect = CGRect(
+                                x: ptDx + CGFloat(sel.x) * ptDrawW,
+                                y: ptTopY + CGFloat(sel.y) * ptDrawH,
+                                width: CGFloat(sel.width) * ptDrawW,
+                                height: CGFloat(sel.height) * ptDrawH
+                            )
+                            Rectangle()
+                                .stroke(Color.black, lineWidth: 1.5)
+                                .overlay(Rectangle().stroke(Color.white, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
+                                .frame(width: sRect.width, height: sRect.height)
+                                .position(x: sRect.midX, y: sRect.midY)
+                                .allowsHitTesting(false)
+                        }
+
+                        // Pen Path Anchor Overlay
+                        if vm.activeImageTool == .pen,
+                           let pts = vm.selectedLayer?.shapeSpec?.pathPoints,
+                           !pts.isEmpty {
+                            let ptScale = min(geo.size.width / docW, geo.size.height / docH) * 0.90 * vm.canvasZoom
+                            let ptDrawW = docW * ptScale
+                            let ptDrawH = docH * ptScale
+                            let ptDx = (geo.size.width - ptDrawW) * 0.5 + vm.canvasPan.width
+                            let ptTopY = (geo.size.height - ptDrawH) * 0.5 + vm.canvasPan.height
+                            ForEach(Array(pts.enumerated()), id: \.offset) { _, pt in
+                                Circle()
+                                    .fill(Color.white)
+                                    .overlay(Circle().stroke(Color.accentColor, lineWidth: 1.8))
+                                    .frame(width: 8, height: 8)
+                                    .position(
+                                        x: ptDx + CGFloat(pt.anchorX) * ptDrawW,
+                                        y: ptTopY + CGFloat(1.0 - pt.anchorY) * ptDrawH
+                                    )
+                                    .allowsHitTesting(false)
+                            }
                         }
 
                         // Interactive Crop Overlay
@@ -274,8 +319,10 @@ struct ImageStudioView: View {
 
     private var toolStrip: some View {
         VStack(alignment: .leading, spacing: 8) {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 4), spacing: 5) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 5), spacing: 5) {
                 StudioIconButton(systemImage: "cursorarrow", size: 28, isActive: vm.activeImageTool == .select, helpText: "V") { vm.activeImageTool = .select }
+                StudioIconButton(systemImage: "rectangle.dashed", size: 28, isActive: vm.activeImageTool == .marquee, helpText: "\(vm.l10n.t("tool.marquee")) (M)") { vm.activeImageTool = .marquee }
+                StudioIconButton(systemImage: "pencil.tip", size: 28, isActive: vm.activeImageTool == .pen, helpText: "\(vm.l10n.t("tool.pen")) (P)") { vm.activeImageTool = .pen }
                 StudioIconButton(systemImage: "paintbrush.pointed", size: 28, isActive: vm.activeImageTool == .brush, helpText: "\(vm.l10n.t("tool.brush")) (B)") { vm.activeImageTool = .brush }
                 StudioIconButton(systemImage: "eraser", size: 28, isActive: vm.activeImageTool == .eraser, helpText: "\(vm.l10n.t("tool.eraser")) (E)") { vm.activeImageTool = .eraser }
                 StudioIconButton(systemImage: "eyedropper", size: 28, isActive: vm.activeImageTool == .eyedropper, helpText: "\(vm.l10n.t("tool.eyedropper")) (I)") { vm.activeImageTool = .eyedropper }
@@ -349,6 +396,20 @@ struct ImageStudioView: View {
                 alignmentButton("align.vertical.top", alignment: .top)
                 alignmentButton("align.vertical.center", alignment: .centerV)
                 alignmentButton("align.vertical.bottom", alignment: .bottom)
+                Divider().frame(height: 14)
+                Button { vm.distributeSelectedLayers(horizontal: true) } label: {
+                    Image(systemName: "rectangle.split.3x1").font(.system(size: 10.5)).foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help(vm.l10n.t("align.distributeH"))
+                .disabled(vm.selectedLayerIDs.count < 3)
+
+                Button { vm.distributeSelectedLayers(horizontal: false) } label: {
+                    Image(systemName: "rectangle.split.1x2").font(.system(size: 10.5)).foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help(vm.l10n.t("align.distributeV"))
+                .disabled(vm.selectedLayerIDs.count < 3)
                 Spacer()
                 if vm.selectedLayerIDs.count > 1 {
                     Text("\(vm.selectedLayerIDs.count)")
@@ -508,6 +569,23 @@ struct ImageStudioView: View {
                     vm.activeImageTool = .select
                 }
                 .controlSize(.small)
+            } else if vm.activeImageTool == .pen {
+                Divider().frame(height: 16)
+                Button(vm.l10n.t("pen.finish")) {
+                    vm.finishPenPath(closed: true)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                Button(vm.l10n.t("common.cancel")) {
+                    vm.finishPenPath(closed: false)
+                }
+                .controlSize(.small)
+            } else if vm.activeSelectionRect != nil {
+                Divider().frame(height: 16)
+                Button(vm.l10n.t("selection.mask")) { vm.applyMaskFromSelection(inverted: false) }.controlSize(.small)
+                Button(vm.l10n.t("selection.invertMask")) { vm.applyMaskFromSelection(inverted: true) }.controlSize(.small)
+                Button(vm.l10n.t("selection.crop")) { vm.cropToSelection() }.controlSize(.small)
+                Button(vm.l10n.t("selection.clear")) { vm.activeSelectionRect = nil }.controlSize(.small)
             }
             Spacer()
             StudioIconButton(
@@ -671,8 +749,46 @@ struct ImageStudioView: View {
             l10n: vm.l10n,
             adjustments: layerBinding.colorAdjustments,
             histogram: vm.rgbHistogram,
+            scopes: vm.videoScopes,
             onLoadLUT: { vm.importLUTForSelectedLayer() }
         )
+
+        InspectorCard(title: vm.l10n.t("tokens.section"), initiallyExpanded: false) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 7), spacing: 6) {
+                ForEach(vm.project.designTokens.colors) { token in
+                    Button {
+                        vm.applyColorToken(token)
+                    } label: {
+                        Circle()
+                            .fill(swiftUIColor(from: token.color))
+                            .frame(width: 20, height: 20)
+                            .overlay(Circle().stroke(Color.primary.opacity(0.25), lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .help(token.name)
+                }
+                Button {
+                    vm.addCurrentColorAsToken()
+                } label: {
+                    Circle()
+                        .fill(Color.primary.opacity(0.08))
+                        .frame(width: 20, height: 20)
+                        .overlay(Image(systemName: "plus").font(.system(size: 10, weight: .bold)))
+                }
+                .buttonStyle(.plain)
+            }
+
+            HStack(spacing: 6) {
+                Button(vm.l10n.t("handoff.copySwiftUI")) {
+                    vm.copyLayerHandoffCode(swiftUI: true)
+                }
+                .controlSize(.small)
+                Button(vm.l10n.t("handoff.copyCSS")) {
+                    vm.copyLayerHandoffCode(swiftUI: false)
+                }
+                .controlSize(.small)
+            }
+        }
 
         VisualEffectsSection(
             l10n: vm.l10n,
