@@ -155,6 +155,7 @@ public enum EasingPreset: String, Codable, CaseIterable, Sendable {
     case easeInOut
     case spring
     case hold
+    case customBezier
 }
 
 public struct EasingCurve: Codable, Equatable, Hashable, Sendable {
@@ -196,6 +197,20 @@ public struct EasingCurve: Codable, Equatable, Hashable, Sendable {
         case .spring:
             let p = clamped
             return 1.0 - cos(p * .pi * 2.5) * exp(-4.5 * p)
+        case .customBezier:
+            // Newton-Raphson solver for cubic Bézier x(u) = clamped, then evaluate y(u)
+            let x1 = max(0, min(1, cp1x))
+            let x2 = max(0, min(1, cp2x))
+            var u = clamped
+            for _ in 0..<6 {
+                let inv = 1.0 - u
+                let bx = 3.0 * inv * inv * u * x1 + 3.0 * inv * u * u * x2 + u * u * u
+                let dbx = 3.0 * inv * inv * x1 + 6.0 * inv * u * (x2 - x1) + 3.0 * u * u * (1.0 - x2)
+                if abs(dbx) < 1e-5 { break }
+                u = max(0.0, min(1.0, u - (bx - clamped) / dbx))
+            }
+            let inv = 1.0 - u
+            return 3.0 * inv * inv * u * cp1y + 3.0 * inv * u * u * cp2y + u * u * u
         }
     }
 }
@@ -236,6 +251,32 @@ public struct CurvePoint: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+public enum ColorSpaceTransformPreset: String, Codable, CaseIterable, Sendable, Identifiable {
+    case none
+    case appleLogToRec709
+    case sLog3ToRec709
+    case vLogToRec709
+    case rec709ToACESFilmic
+
+    public var id: String { rawValue }
+    public var localizationKey: String { "cst.\(rawValue)" }
+}
+
+public enum ExportBitDepth: String, Codable, CaseIterable, Sendable, Identifiable {
+    case bit8
+    case bit16
+
+    public var id: String { rawValue }
+}
+
+public enum ExportColorProfile: String, Codable, CaseIterable, Sendable, Identifiable {
+    case displayP3
+    case sRGB
+    case cmyk
+
+    public var id: String { rawValue }
+}
+
 public struct ColorAdjustments: Codable, Equatable, Hashable, Sendable {
     public var exposure: Double
     public var contrast: Double
@@ -255,6 +296,7 @@ public struct ColorAdjustments: Codable, Equatable, Hashable, Sendable {
     public var colorBalanceHighlightTint: ColorRGBA
     public var lutAssetID: UUID?
     public var lutIntensity: Double
+    public var colorSpaceTransform: ColorSpaceTransformPreset
 
     public init(
         exposure: Double = 0,
@@ -274,7 +316,8 @@ public struct ColorAdjustments: Codable, Equatable, Hashable, Sendable {
         colorBalanceMidtoneTint: ColorRGBA = .clear,
         colorBalanceHighlightTint: ColorRGBA = .clear,
         lutAssetID: UUID? = nil,
-        lutIntensity: Double = 1
+        lutIntensity: Double = 1,
+        colorSpaceTransform: ColorSpaceTransformPreset = .none
     ) {
         self.exposure = exposure
         self.contrast = contrast
@@ -294,6 +337,7 @@ public struct ColorAdjustments: Codable, Equatable, Hashable, Sendable {
         self.colorBalanceHighlightTint = colorBalanceHighlightTint
         self.lutAssetID = lutAssetID
         self.lutIntensity = lutIntensity
+        self.colorSpaceTransform = colorSpaceTransform
     }
 
     public init(from decoder: Decoder) throws {
@@ -317,6 +361,7 @@ public struct ColorAdjustments: Codable, Equatable, Hashable, Sendable {
         colorBalanceHighlightTint = try c.decodeIfPresent(ColorRGBA.self, forKey: .colorBalanceHighlightTint) ?? .clear
         lutAssetID = try c.decodeIfPresent(UUID.self, forKey: .lutAssetID)
         lutIntensity = try c.decodeIfPresent(Double.self, forKey: .lutIntensity) ?? 1
+        colorSpaceTransform = try c.decodeIfPresent(ColorSpaceTransformPreset.self, forKey: .colorSpaceTransform) ?? .none
     }
 
     public static let neutral = ColorAdjustments()
@@ -413,19 +458,39 @@ public enum MaskKind: String, Codable, CaseIterable, Sendable {
     case linearGradient
     case radialGradient
     case brush
+    case polygon
 
     public var localizationKey: String { "mask.\(rawValue)" }
+}
+
+public enum PaintStrokeMode: String, Codable, CaseIterable, Sendable {
+    case brush
+    case eraser
+    case cloneStamp
+    case spotHeal
+    case dodge
+    case burn
 }
 
 public struct BrushStrokePoint: Codable, Equatable, Hashable, Sendable {
     public var x: Double
     public var y: Double
     public var radius: Double
+    public var pressure: Double
 
-    public init(x: Double, y: Double, radius: Double = 24) {
+    public init(x: Double, y: Double, radius: Double = 24, pressure: Double = 1.0) {
         self.x = x
         self.y = y
         self.radius = radius
+        self.pressure = pressure
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        x = try c.decode(Double.self, forKey: .x)
+        y = try c.decode(Double.self, forKey: .y)
+        radius = try c.decodeIfPresent(Double.self, forKey: .radius) ?? 24
+        pressure = try c.decodeIfPresent(Double.self, forKey: .pressure) ?? 1.0
     }
 }
 
@@ -437,6 +502,9 @@ public struct PaintStroke: Codable, Equatable, Hashable, Sendable, Identifiable 
     public var hardness: Double
     public var opacity: Double
     public var isEraser: Bool
+    public var mode: PaintStrokeMode
+    public var sourceOffsetX: Double
+    public var sourceOffsetY: Double
 
     public init(
         id: UUID = UUID(),
@@ -445,7 +513,10 @@ public struct PaintStroke: Codable, Equatable, Hashable, Sendable, Identifiable 
         size: Double = 28,
         hardness: Double = 0.7,
         opacity: Double = 1.0,
-        isEraser: Bool = false
+        isEraser: Bool = false,
+        mode: PaintStrokeMode? = nil,
+        sourceOffsetX: Double = 0,
+        sourceOffsetY: Double = 0
     ) {
         self.id = id
         self.points = points
@@ -453,7 +524,27 @@ public struct PaintStroke: Codable, Equatable, Hashable, Sendable, Identifiable 
         self.size = size
         self.hardness = hardness
         self.opacity = opacity
-        self.isEraser = isEraser
+        let resolvedMode = mode ?? (isEraser ? .eraser : .brush)
+        self.mode = resolvedMode
+        self.isEraser = isEraser || resolvedMode == .eraser
+        self.sourceOffsetX = sourceOffsetX
+        self.sourceOffsetY = sourceOffsetY
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        points = try c.decodeIfPresent([BrushStrokePoint].self, forKey: .points) ?? []
+        color = try c.decodeIfPresent(ColorRGBA.self, forKey: .color) ?? .white
+        size = try c.decodeIfPresent(Double.self, forKey: .size) ?? 28
+        hardness = try c.decodeIfPresent(Double.self, forKey: .hardness) ?? 0.7
+        opacity = try c.decodeIfPresent(Double.self, forKey: .opacity) ?? 1.0
+        let decodedEraser = try c.decodeIfPresent(Bool.self, forKey: .isEraser) ?? false
+        let decodedMode = try c.decodeIfPresent(PaintStrokeMode.self, forKey: .mode) ?? (decodedEraser ? .eraser : .brush)
+        isEraser = decodedEraser || decodedMode == .eraser
+        mode = decodedMode
+        sourceOffsetX = try c.decodeIfPresent(Double.self, forKey: .sourceOffsetX) ?? 0
+        sourceOffsetY = try c.decodeIfPresent(Double.self, forKey: .sourceOffsetY) ?? 0
     }
 }
 
@@ -463,18 +554,31 @@ public struct MaskSpec: Codable, Equatable, Hashable, Sendable {
     public var feather: Double
     public var bounds: Rect2D
     public var brushPoints: [BrushStrokePoint]
+    public var polygonPoints: [CurvePoint]
 
     public init(
         kind: MaskKind = .none,
         inverted: Bool = false,
         feather: Double = 12,
         bounds: Rect2D = Rect2D(x: 0.15, y: 0.15, width: 0.7, height: 0.7),
-        brushPoints: [BrushStrokePoint] = []
+        brushPoints: [BrushStrokePoint] = [],
+        polygonPoints: [CurvePoint] = []
     ) {
         self.kind = kind
         self.inverted = inverted
         self.feather = feather
         self.bounds = bounds
         self.brushPoints = brushPoints
+        self.polygonPoints = polygonPoints
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try c.decodeIfPresent(MaskKind.self, forKey: .kind) ?? .none
+        inverted = try c.decodeIfPresent(Bool.self, forKey: .inverted) ?? false
+        feather = try c.decodeIfPresent(Double.self, forKey: .feather) ?? 12
+        bounds = try c.decodeIfPresent(Rect2D.self, forKey: .bounds) ?? Rect2D(x: 0.15, y: 0.15, width: 0.7, height: 0.7)
+        brushPoints = try c.decodeIfPresent([BrushStrokePoint].self, forKey: .brushPoints) ?? []
+        polygonPoints = try c.decodeIfPresent([CurvePoint].self, forKey: .polygonPoints) ?? []
     }
 }

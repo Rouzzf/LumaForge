@@ -14,10 +14,17 @@ import UniformTypeIdentifiers
 
 public enum ImageTool: String, CaseIterable, Sendable {
     case select
+    case directSelect
     case marquee
+    case lasso
+    case magicWand
     case pen
     case brush
+    case cloneStamp
+    case spotHeal
     case eraser
+    case dodge
+    case burn
     case eyedropper
     case crop
     case text
@@ -70,16 +77,22 @@ public final class StudioViewModel {
     public var showCanvasGrid: Bool = false
     public var showRulers: Bool = true
     public var showCheckerboard: Bool = true
+    public var showCMYKSoftProof: Bool = false
+    public var showHistoryPanel: Bool = false
     public var beforeAfterSplitRatio: Double = 0.5
     public var snapGuideX: Bool = false
     public var snapGuideY: Bool = false
     public var rgbHistogram: RGBHistogramData = .empty
     public var videoScopes: VideoScopesData = .empty
-    public var scopeDisplayMode: Int = 0 // 0 = Histogram, 1 = Luma Waveform, 2 = RGB Parade
+    public var scopeDisplayMode: Int = 0 // 0 = Histogram, 1 = Luma Waveform, 2 = RGB Parade, 3 = Vectorscope
     public var imageRenderVersion: Int = 0
     public var brushSize: Double = 28
     public var brushHardness: Double = 0.72
     public var brushColor: ColorRGBA = ColorRGBA(r: 0.25, g: 0.72, b: 1.0, a: 1)
+    public var magicWandTolerance: Double = 0.14
+    public var cloneSourcePoint: CGPoint? = nil
+    public var activeLassoPoints: [CurvePoint] = []
+    public var activeSelectionPolygon: [CurvePoint] = []
     public var editingTextInline: Bool = false
     public var cropRect: Rect2D = Rect2D(x: 0.1, y: 0.1, width: 0.8, height: 0.8)
     public var activeSelectionRect: Rect2D? = nil
@@ -93,17 +106,22 @@ public final class StudioViewModel {
     public var audioBottomTab: Int = 0 // 0 = Piano Roll, 1 = Mixer & DSP
     public var showAudioAutomation: Bool = false
     public var waveformCache: [UUID: WaveformAnalysis] = [:]
+    public var midiInput = CoreMIDIInputManager()
+    public var auv3Host = AUv3WindowHost()
+    public var pianoRollBars: Int = 2
 
     // Video Studio State
     public var selectedVideoClipID: UUID?
     public var selectedVideoClipIDs: Set<UUID> = []
     public var videoPlayhead: Double = 0
     public var isVideoPlaying: Bool = false
+    public var videoPlaybackRate: Double = 1.0
     public var isVideoLoopEnabled: Bool = false
     public var isSnappingEnabled: Bool = true
     public var videoPreviewImage: CGImage?
     public var videoRenderVersion: Int = 0
     public var clipThumbnails: [UUID: [CGImage]] = [:]
+    public var videoClipWaveforms: [UUID: [Float]] = [:]
     public var timelineZoom: Double = 70.0 // pixels per second
     public var useProxyMedia: Bool = false
     public var isGeneratingProxies: Bool = false
@@ -129,6 +147,10 @@ public final class StudioViewModel {
         self.selectedAudioTrackID = project.audioDocuments.first?.tracks.first?.id
         self.selectedVideoClipID = project.videoDocuments.first?.tracks.first?.clips.first?.id
         self.pluginManager.reloadAll(projectURL: nil, renderEngine: renderEngine, localization: l10n)
+        self.midiInput.onNoteOn = { [weak self] pitch, velocity in
+            self?.handleIncomingCoreMIDINote(pitch: pitch, velocity: velocity)
+        }
+        self.midiInput.startListening()
         refreshVideoPreview()
         refreshAudioWaveforms()
         refreshHistogram()
@@ -376,7 +398,8 @@ public final class StudioViewModel {
         guard let doc = activeImageDocument else {
             return CIImage(color: .black).cropped(to: CGRect(x: 0, y: 0, width: 1920, height: 1080))
         }
-        return renderEngine.render(document: doc, project: project, packageURL: packageURL, time: videoPlayhead)
+        let ci = renderEngine.render(document: doc, project: project, packageURL: packageURL, time: videoPlayhead)
+        return showCMYKSoftProof ? renderEngine.applyCMYKSoftProof(to: ci) : ci
     }
 
     public func ungradedImageCI() -> CIImage {
@@ -886,37 +909,46 @@ public final class StudioViewModel {
     public func toggleVideoPlayback() {
         if isVideoPlaying {
             isVideoPlaying = false
+            videoPlaybackRate = 1.0
             playbackTimer?.invalidate()
             audioEngine.stopPlayback()
             return
         }
-        guard let doc = activeVideoDocument else { return }
-        isVideoPlaying = true
-        let snapshotDoc = doc
-        let snapshotProject = project
-        let snapshotPackageURL = packageURL
+        startVideoPlayback(rate: 1.0)
+    }
 
-        audioEngine.playStream(
-            durationSeconds: snapshotDoc.durationSeconds,
-            sampleRate: 48000,
-            fromSeconds: videoPlayhead,
-            chunkRenderer: { chunkStart, chunkDuration in
-                TimelineAudioMixer.shared.renderVideoTimelineChunk(
-                    document: snapshotDoc,
-                    project: snapshotProject,
-                    packageURL: snapshotPackageURL,
-                    startTime: chunkStart,
-                    chunkDuration: chunkDuration,
-                    sampleRate: 48000
-                )
-            }
-        )
+    public func startVideoPlayback(rate: Double) {
+        guard let doc = activeVideoDocument else { return }
+        playbackTimer?.invalidate()
+        audioEngine.stopPlayback()
+        videoPlaybackRate = rate
+        isVideoPlaying = true
+
+        if abs(rate - 1.0) < 0.05 {
+            let snapshotDoc = doc
+            let snapshotProject = project
+            let snapshotPackageURL = packageURL
+            audioEngine.playStream(
+                durationSeconds: snapshotDoc.durationSeconds,
+                sampleRate: 48000,
+                fromSeconds: videoPlayhead,
+                chunkRenderer: { chunkStart, chunkDuration in
+                    TimelineAudioMixer.shared.renderVideoTimelineChunk(
+                        document: snapshotDoc,
+                        project: snapshotProject,
+                        packageURL: snapshotPackageURL,
+                        startTime: chunkStart,
+                        chunkDuration: chunkDuration,
+                        sampleRate: 48000
+                    )
+                }
+            )
+        }
 
         let fps = max(24.0, min(60.0, doc.fps))
         let step = 1.0 / fps
         lastPlaybackWallTime = CACurrentMediaTime()
         playbackTickCount = 0
-        playbackTimer?.invalidate()
         playbackTimer = Timer.scheduledTimer(withTimeInterval: step, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, self.isVideoPlaying, let currentDoc = self.activeVideoDocument else { return }
@@ -924,10 +956,10 @@ public final class StudioViewModel {
                 let wallDt = max(0, now - self.lastPlaybackWallTime)
                 self.lastPlaybackWallTime = now
 
-                if let hwClock = self.audioEngine.currentPlaybackSeconds {
+                if abs(self.videoPlaybackRate - 1.0) < 0.05, let hwClock = self.audioEngine.currentPlaybackSeconds {
                     self.videoPlayhead = hwClock
                 } else {
-                    self.videoPlayhead += wallDt
+                    self.videoPlayhead += wallDt * self.videoPlaybackRate
                 }
 
                 self.playbackTickCount += 1
@@ -942,33 +974,63 @@ public final class StudioViewModel {
                     )
                 }
 
-                if self.videoPlayhead >= currentDoc.durationSeconds {
+                let loopEnd = currentDoc.outPoint ?? currentDoc.durationSeconds
+                let loopStart = currentDoc.inPoint ?? 0
+                if self.videoPlaybackRate > 0 && self.videoPlayhead >= loopEnd {
                     if self.isVideoLoopEnabled {
-                        self.videoPlayhead = 0
-                        self.audioEngine.playStream(
-                            durationSeconds: currentDoc.durationSeconds,
-                            sampleRate: 48000,
-                            fromSeconds: 0,
-                            chunkRenderer: { [projSnapshot = self.project, pkgSnapshot = self.packageURL] chunkStart, chunkDuration in
-                                TimelineAudioMixer.shared.renderVideoTimelineChunk(
-                                    document: currentDoc,
-                                    project: projSnapshot,
-                                    packageURL: pkgSnapshot,
-                                    startTime: chunkStart,
-                                    chunkDuration: chunkDuration,
-                                    sampleRate: 48000
-                                )
-                            }
-                        )
+                        self.videoPlayhead = loopStart
+                        if abs(self.videoPlaybackRate - 1.0) < 0.05 {
+                            self.audioEngine.playStream(
+                                durationSeconds: currentDoc.durationSeconds,
+                                sampleRate: 48000,
+                                fromSeconds: loopStart,
+                                chunkRenderer: { [projSnapshot = self.project, pkgSnapshot = self.packageURL] chunkStart, chunkDuration in
+                                    TimelineAudioMixer.shared.renderVideoTimelineChunk(
+                                        document: currentDoc,
+                                        project: projSnapshot,
+                                        packageURL: pkgSnapshot,
+                                        startTime: chunkStart,
+                                        chunkDuration: chunkDuration,
+                                        sampleRate: 48000
+                                    )
+                                }
+                            )
+                        }
                     } else {
-                        self.videoPlayhead = 0
+                        self.videoPlayhead = loopStart
                         self.isVideoPlaying = false
+                        self.videoPlaybackRate = 1.0
                         self.playbackTimer?.invalidate()
                         self.audioEngine.stopPlayback()
                     }
+                } else if self.videoPlaybackRate < 0 && self.videoPlayhead <= loopStart {
+                    self.videoPlayhead = loopStart
+                    self.isVideoPlaying = false
+                    self.videoPlaybackRate = 1.0
+                    self.playbackTimer?.invalidate()
                 }
                 self.refreshVideoPreview()
             }
+        }
+    }
+
+    /// DaVinci / Premiere Pro style J / K / L multi-speed shuttle (`-4x, -2x, -1x, 0, 1x, 2x, 4x`).
+    public func shuttleVideoRate(direction: Int) {
+        if direction == 0 {
+            if isVideoPlaying { toggleVideoPlayback() }
+            return
+        }
+        let rates: [Double] = [-4.0, -2.0, -1.0, 1.0, 2.0, 4.0]
+        if !isVideoPlaying {
+            startVideoPlayback(rate: direction < 0 ? -1.0 : 1.0)
+            return
+        }
+        if direction > 0 {
+            let next = rates.first(where: { $0 > videoPlaybackRate + 0.1 }) ?? 4.0
+            startVideoPlayback(rate: next)
+        } else {
+            let next = rates.reversed().first(where: { $0 < videoPlaybackRate - 0.1 }) ?? -4.0
+            startVideoPlayback(rate: next)
         }
     }
 
@@ -1202,6 +1264,17 @@ public final class StudioViewModel {
         case "layer.ungroup": ungroupSelectedLayer()
         case "video.detachAudio": detachAudioFromSelectedVideoClip()
         case "audio.toggleMetronome": toggleAudioMetronome()
+        case "image.importPSD": importPSDPanel()
+        case "image.booleanUnion": applyVectorBoolean(.union)
+        case "image.booleanSubtract": applyVectorBoolean(.subtract)
+        case "image.booleanIntersect": applyVectorBoolean(.intersect)
+        case "image.booleanExclude": applyVectorBoolean(.exclude)
+        case "view.toggleHistory": showHistoryPanel.toggle()
+        case "view.cmykProof": showCMYKSoftProof.toggle()
+        case "video.markIn": markVideoInPoint()
+        case "video.markOut": markVideoOutPoint()
+        case "video.extractRange": extractVideoInOutRange()
+        case "audio.quantizeMIDI": quantizeSelectedMIDITrack(gridBeats: 0.5)
         default: break
         }
     }
@@ -1341,11 +1414,62 @@ public final class StudioViewModel {
         }
     }
 
-    public func beginPaintStroke(normalizedPoint: CGPoint) {
+    public func selectedUnionNormalizedBounds() -> CGRect? {
+        guard let doc = activeImageDocument else { return nil }
+        let ids = selectedLayerIDs.count > 1 ? selectedLayerIDs : (selectedLayerID.map { Set([$0]) } ?? [])
+        guard let rect = renderEngine.unionLayerBounds(for: ids, in: doc) else { return nil }
+        let w = max(1.0, CGFloat(doc.width))
+        let h = max(1.0, CGFloat(doc.height))
+        return CGRect(
+            x: rect.minX / w,
+            y: 1.0 - rect.maxY / h,
+            width: rect.width / w,
+            height: rect.height / h
+        )
+    }
+
+    public func scaleSelectedLayersBatch(deltaScale: Double) {
+        let ids = selectedLayerIDs.count > 1 ? selectedLayerIDs : (selectedLayerID.map { Set([$0]) } ?? [])
+        guard !ids.isEmpty else { return }
+        mutateWithoutRecording { proj in
+            let dIdx = proj.imageDocuments.firstIndex(where: { $0.id == proj.activeImageDocID }) ?? 0
+            for idx in proj.imageDocuments[dIdx].layers.indices where ids.contains(proj.imageDocuments[dIdx].layers[idx].id) && !proj.imageDocuments[dIdx].layers[idx].isLocked {
+                let next = max(0.1, min(4.0, proj.imageDocuments[dIdx].layers[idx].transform.scaleX + deltaScale))
+                proj.imageDocuments[dIdx].layers[idx].transform.scaleX = next
+                proj.imageDocuments[dIdx].layers[idx].transform.scaleY = next
+            }
+        }
+    }
+
+    public func rotateSelectedLayersBatch(deltaDegrees: Double) {
+        let ids = selectedLayerIDs.count > 1 ? selectedLayerIDs : (selectedLayerID.map { Set([$0]) } ?? [])
+        guard !ids.isEmpty else { return }
+        mutateWithoutRecording { proj in
+            let dIdx = proj.imageDocuments.firstIndex(where: { $0.id == proj.activeImageDocID }) ?? 0
+            for idx in proj.imageDocuments[dIdx].layers.indices where ids.contains(proj.imageDocuments[dIdx].layers[idx].id) && !proj.imageDocuments[dIdx].layers[idx].isLocked {
+                proj.imageDocuments[dIdx].layers[idx].transform.rotationZ += deltaDegrees
+            }
+        }
+    }
+
+    public func beginPaintStroke(normalizedPoint: CGPoint, pressure: Double = 1.0, optionDown: Bool = false) {
         if activeImageTool == .marquee {
             let topY = 1.0 - normalizedPoint.y
             marqueeOriginTopLeft = CGPoint(x: normalizedPoint.x, y: topY)
             activeSelectionRect = Rect2D(x: normalizedPoint.x, y: topY, width: 0.01, height: 0.01)
+            activeSelectionPolygon = []
+            return
+        }
+        if activeImageTool == .lasso {
+            let topY = 1.0 - normalizedPoint.y
+            activeLassoPoints = [CurvePoint(x: normalizedPoint.x, y: topY)]
+            activeSelectionRect = nil
+            activeSelectionPolygon = []
+            return
+        }
+        if activeImageTool == .cloneStamp && optionDown {
+            cloneSourcePoint = normalizedPoint
+            statusMessage = l10n.t("clone.sourceSet")
             return
         }
         guard let id = selectedLayerID else { return }
@@ -1356,21 +1480,39 @@ public final class StudioViewModel {
                 updateLayerInProject(&proj, layerID: id) { layer in
                     layer.mask.kind = .brush
                     layer.mask.brushPoints.append(
-                        BrushStrokePoint(x: normalizedPoint.x, y: normalizedPoint.y, radius: brushSize * 0.5)
+                        BrushStrokePoint(x: normalizedPoint.x, y: normalizedPoint.y, radius: brushSize * 0.5, pressure: pressure)
                     )
                 }
             }
             return
         }
         isMaskPainting = false
-        beginInteractiveEdit(actionKey: activeImageTool == .eraser ? "tool.eraser" : "tool.brush")
+        let mode: PaintStrokeMode
+        let actionKey: String
+        switch activeImageTool {
+        case .eraser: mode = .eraser; actionKey = "tool.eraser"
+        case .cloneStamp: mode = .cloneStamp; actionKey = "tool.cloneStamp"
+        case .spotHeal: mode = .spotHeal; actionKey = "tool.spotHeal"
+        case .dodge: mode = .dodge; actionKey = "tool.dodge"
+        case .burn: mode = .burn; actionKey = "tool.burn"
+        default: mode = .brush; actionKey = "tool.brush"
+        }
+
+        let sourcePt = cloneSourcePoint ?? CGPoint(x: max(0, normalizedPoint.x - 0.08), y: normalizedPoint.y)
+        let offsetX = sourcePt.x - normalizedPoint.x
+        let offsetY = sourcePt.y - normalizedPoint.y
+
+        beginInteractiveEdit(actionKey: actionKey)
         let stroke = PaintStroke(
-            points: [BrushStrokePoint(x: normalizedPoint.x, y: normalizedPoint.y, radius: brushSize * 0.5)],
+            points: [BrushStrokePoint(x: normalizedPoint.x, y: normalizedPoint.y, radius: brushSize * 0.5, pressure: pressure)],
             color: brushColor,
             size: brushSize,
             hardness: brushHardness,
             opacity: 1.0,
-            isEraser: activeImageTool == .eraser
+            isEraser: mode == .eraser,
+            mode: mode,
+            sourceOffsetX: offsetX,
+            sourceOffsetY: offsetY
         )
         activePaintStrokeID = stroke.id
         mutateWithoutRecording { proj in
@@ -1380,7 +1522,7 @@ public final class StudioViewModel {
         }
     }
 
-    public func appendPaintPoint(normalizedPoint: CGPoint) {
+    public func appendPaintPoint(normalizedPoint: CGPoint, pressure: Double = 1.0) {
         if activeImageTool == .marquee, let origin = marqueeOriginTopLeft {
             let curY = 1.0 - normalizedPoint.y
             let minX = max(0, min(origin.x, normalizedPoint.x))
@@ -1390,12 +1532,17 @@ public final class StudioViewModel {
             activeSelectionRect = Rect2D(x: minX, y: minY, width: max(0.01, maxX - minX), height: max(0.01, maxY - minY))
             return
         }
+        if activeImageTool == .lasso {
+            let topY = 1.0 - normalizedPoint.y
+            activeLassoPoints.append(CurvePoint(x: normalizedPoint.x, y: topY))
+            return
+        }
         guard let id = selectedLayerID else { return }
         if isMaskPainting {
             mutateWithoutRecording { proj in
                 updateLayerInProject(&proj, layerID: id) { layer in
                     layer.mask.brushPoints.append(
-                        BrushStrokePoint(x: normalizedPoint.x, y: normalizedPoint.y, radius: brushSize * 0.5)
+                        BrushStrokePoint(x: normalizedPoint.x, y: normalizedPoint.y, radius: brushSize * 0.5, pressure: pressure)
                     )
                 }
             }
@@ -1406,7 +1553,7 @@ public final class StudioViewModel {
             updateLayerInProject(&proj, layerID: id) { layer in
                 if let idx = layer.paintStrokes.firstIndex(where: { $0.id == strokeID }) {
                     layer.paintStrokes[idx].points.append(
-                        BrushStrokePoint(x: normalizedPoint.x, y: normalizedPoint.y, radius: brushSize * 0.5)
+                        BrushStrokePoint(x: normalizedPoint.x, y: normalizedPoint.y, radius: brushSize * 0.5, pressure: pressure)
                     )
                 }
             }
@@ -1416,6 +1563,18 @@ public final class StudioViewModel {
     public func endPaintStroke() {
         if activeImageTool == .marquee {
             marqueeOriginTopLeft = nil
+            return
+        }
+        if activeImageTool == .lasso {
+            if activeLassoPoints.count >= 3 {
+                let xs = activeLassoPoints.map(\.x)
+                let ys = activeLassoPoints.map(\.y)
+                let minX = xs.min() ?? 0, maxX = xs.max() ?? 1
+                let minY = ys.min() ?? 0, maxY = ys.max() ?? 1
+                activeSelectionRect = Rect2D(x: minX, y: minY, width: max(0.01, maxX - minX), height: max(0.01, maxY - minY))
+                activeSelectionPolygon = activeLassoPoints
+            }
+            activeLassoPoints = []
             return
         }
         isMaskPainting = false
@@ -1435,6 +1594,7 @@ public final class StudioViewModel {
 
     public func applyMaskFromSelection(inverted: Bool = false) {
         guard let id = selectedLayerID, let sel = activeSelectionRect else { return }
+        let poly = activeSelectionPolygon
         let bottomLeftRect = Rect2D(
             x: sel.x,
             y: max(0, 1.0 - (sel.y + sel.height)),
@@ -1443,12 +1603,144 @@ public final class StudioViewModel {
         )
         mutateProject(actionKey: "selection.mask") { proj in
             updateLayerInProject(&proj, layerID: id) { layer in
-                layer.mask.kind = .rectangle
+                if poly.count >= 3 {
+                    layer.mask.kind = .polygon
+                    layer.mask.polygonPoints = poly
+                } else {
+                    layer.mask.kind = .rectangle
+                    layer.mask.bounds = bottomLeftRect
+                }
                 layer.mask.inverted = inverted
-                layer.mask.bounds = bottomLeftRect
             }
         }
         activeSelectionRect = nil
+        activeSelectionPolygon = []
+    }
+
+    public func applyMagicWandSelection(normalizedPoint: CGPoint) {
+        guard let doc = activeImageDocument,
+              let res = renderEngine.magicWandSelection(
+                atNormalizedPoint: normalizedPoint,
+                tolerance: magicWandTolerance,
+                in: doc,
+                project: project,
+                packageURL: packageURL,
+                time: videoPlayhead
+              ) else { return }
+        activeSelectionRect = res.rect
+        activeSelectionPolygon = res.contour
+    }
+
+    public func applyVectorBoolean(_ op: VectorBooleanOp) {
+        guard let doc = activeImageDocument else { return }
+        let shapes = doc.layers.filter { selectedLayerIDs.contains($0.id) && $0.kind == .shape }
+        guard shapes.count >= 2 else { return }
+        let layerA = shapes[0], layerB = shapes[1]
+        guard let combinedSpec = VectorBooleanEngine.combine(
+            layerA: layerA,
+            layerB: layerB,
+            operation: op,
+            canvasSize: CGSize(width: doc.width, height: doc.height)
+        ) else { return }
+
+        let mergedLayer = ImageLayer(
+            name: "\(layerA.name) \(op.rawValue.capitalized)",
+            kind: .shape,
+            shapeSpec: combinedSpec,
+            opacity: layerA.opacity,
+            blendMode: layerA.blendMode
+        )
+        mutateProject(actionKey: op.localizationKey) { proj in
+            let dIdx = proj.imageDocuments.firstIndex(where: { $0.id == proj.activeImageDocID }) ?? 0
+            proj.imageDocuments[dIdx].layers.removeAll { $0.id == layerA.id || $0.id == layerB.id }
+            proj.imageDocuments[dIdx].layers.append(mergedLayer)
+        }
+        selectedLayerID = mergedLayer.id
+        selectedLayerIDs = [mergedLayer.id]
+    }
+
+    public func movePenAnchorPoint(index: Int, to normalizedPoint: CGPoint) {
+        guard let id = selectedLayerID else { return }
+        let nx = max(0, min(1, Double(normalizedPoint.x)))
+        let ny = max(0, min(1, Double(normalizedPoint.y)))
+        mutateWithoutRecording { proj in
+            updateLayerInProject(&proj, layerID: id) { layer in
+                guard var spec = layer.shapeSpec, index >= 0 && index < spec.pathPoints.count else { return }
+                let dx = nx - spec.pathPoints[index].anchorX
+                let dy = ny - spec.pathPoints[index].anchorY
+                spec.pathPoints[index].anchorX = nx
+                spec.pathPoints[index].anchorY = ny
+                spec.pathPoints[index].inX += dx
+                spec.pathPoints[index].inY += dy
+                spec.pathPoints[index].outX += dx
+                spec.pathPoints[index].outY += dy
+                layer.shapeSpec = spec
+            }
+        }
+    }
+
+    public func movePenHandle(index: Int, isOut: Bool, to normalizedPoint: CGPoint) {
+        guard let id = selectedLayerID else { return }
+        let nx = max(0, min(1, Double(normalizedPoint.x)))
+        let ny = max(0, min(1, Double(normalizedPoint.y)))
+        mutateWithoutRecording { proj in
+            updateLayerInProject(&proj, layerID: id) { layer in
+                guard var spec = layer.shapeSpec, index >= 0 && index < spec.pathPoints.count else { return }
+                if isOut {
+                    spec.pathPoints[index].outX = nx
+                    spec.pathPoints[index].outY = ny
+                } else {
+                    spec.pathPoints[index].inX = nx
+                    spec.pathPoints[index].inY = ny
+                }
+                layer.shapeSpec = spec
+            }
+        }
+    }
+
+    public func jumpToHistory(undoIndex: Int) {
+        if let restored = history.jumpTo(undoIndex: undoIndex) {
+            project = restored
+            imageRenderVersion += 1
+            refreshVideoPreview()
+            refreshAudioWaveforms()
+            refreshHistogram()
+        }
+    }
+
+    public func jumpToRedoHistory(redoIndex: Int) {
+        if let restored = history.jumpToRedo(index: redoIndex) {
+            project = restored
+            imageRenderVersion += 1
+            refreshVideoPreview()
+            refreshAudioWaveforms()
+            refreshHistogram()
+        }
+    }
+
+    public func importPSDPanel() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [UTType(filenameExtension: "psd") ?? .data]
+        if panel.runModal() == .OK, let url = panel.url {
+            importPSD(from: url)
+        }
+    }
+
+    public func importPSD(from url: URL) {
+        do {
+            let pkg = try ensureTemporaryPackageIfNeeded()
+            let (doc, assets) = try PSDImporter.importPSD(from: url, into: pkg)
+            mutateProject(actionKey: "action.importPSD") { proj in
+                proj.assets.append(contentsOf: assets)
+                proj.imageDocuments.append(doc)
+                proj.activeImageDocID = doc.id
+                proj.activeMode = .image
+            }
+            selectedLayerID = doc.layers.last?.id
+            statusMessage = "Imported PSD: \(doc.layers.count) layers"
+        } catch {
+            statusMessage = error.localizedDescription
+        }
     }
 
     public func cropToSelection() {
@@ -1949,6 +2241,155 @@ public final class StudioViewModel {
         }
     }
 
+    public func updateSelectedClipBezierHandles(property: KeyframeProperty, cp1x: Double, cp1y: Double, cp2x: Double, cp2y: Double, commit: Bool) {
+        guard let clip = selectedVideoClip else { return }
+        let localTime = max(0, min(clip.duration, videoPlayhead - clip.startTime))
+        let curve = EasingCurve(preset: .customBezier, cp1x: cp1x, cp1y: cp1y, cp2x: cp2x, cp2y: cp2y)
+        let block: (inout LumaProject) -> Void = { proj in
+            let docIdx = proj.videoDocuments.firstIndex(where: { $0.id == proj.activeVideoDocID }) ?? 0
+            for tIdx in proj.videoDocuments[docIdx].tracks.indices {
+                if let cIdx = proj.videoDocuments[docIdx].tracks[tIdx].clips.firstIndex(where: { $0.id == clip.id }) {
+                    var kfs = proj.videoDocuments[docIdx].tracks[tIdx].clips[cIdx].keyframes
+                    if !kfs.setEasing(curve, near: localTime, for: property) {
+                        var list = kfs.keyframeList(for: property)
+                        if !list.isEmpty {
+                            let nearestIdx = list.enumerated().min(by: { abs($0.element.time - localTime) < abs($1.element.time - localTime) })?.offset ?? 0
+                            list[nearestIdx].easing = curve
+                            kfs.setKeyframeList(list, for: property)
+                        }
+                    }
+                    proj.videoDocuments[docIdx].tracks[tIdx].clips[cIdx].keyframes = kfs
+                    return
+                }
+            }
+        }
+        if commit {
+            commitInteractiveEdit()
+        } else {
+            mutateWithoutRecording(block)
+        }
+    }
+
+    public func markVideoInPoint() {
+        mutateProject(actionKey: "video.markIn") { proj in
+            let docIdx = proj.videoDocuments.firstIndex(where: { $0.id == proj.activeVideoDocID }) ?? 0
+            guard docIdx < proj.videoDocuments.count else { return }
+            proj.videoDocuments[docIdx].inPoint = videoPlayhead
+        }
+    }
+
+    public func markVideoOutPoint() {
+        mutateProject(actionKey: "video.markOut") { proj in
+            let docIdx = proj.videoDocuments.firstIndex(where: { $0.id == proj.activeVideoDocID }) ?? 0
+            guard docIdx < proj.videoDocuments.count else { return }
+            proj.videoDocuments[docIdx].outPoint = videoPlayhead
+        }
+    }
+
+    public func clearVideoInOutPoints() {
+        mutateProject(actionKey: "common.reset") { proj in
+            let docIdx = proj.videoDocuments.firstIndex(where: { $0.id == proj.activeVideoDocID }) ?? 0
+            guard docIdx < proj.videoDocuments.count else { return }
+            proj.videoDocuments[docIdx].inPoint = nil
+            proj.videoDocuments[docIdx].outPoint = nil
+        }
+    }
+
+    public func extractVideoInOutRange() {
+        guard let doc = activeVideoDocument,
+              let i = doc.inPoint,
+              let o = doc.outPoint,
+              o > i + 0.05 else { return }
+        mutateProject(actionKey: "video.extractRange") { proj in
+            let docIdx = proj.videoDocuments.firstIndex(where: { $0.id == proj.activeVideoDocID }) ?? 0
+            guard docIdx < proj.videoDocuments.count else { return }
+            _ = TimelineMath.extractRange(inTime: i, outTime: o, in: &proj.videoDocuments[docIdx])
+            proj.videoDocuments[docIdx].inPoint = nil
+            proj.videoDocuments[docIdx].outPoint = nil
+        }
+        videoPlayhead = i
+    }
+
+    public func refreshVideoClipWaveform(for clip: VideoClip) {
+        guard videoClipWaveforms[clip.id] == nil else { return }
+        let assetID: UUID?
+        switch clip.sourceKind {
+        case .videoAsset(let id), .audioAsset(let id): assetID = id
+        default: assetID = nil
+        }
+        guard let aid = assetID,
+              let entry = project.asset(id: aid),
+              let pkg = packageURL else { return }
+        let url = ProjectPackageStore().resolveAssetURL(entry, in: pkg)
+        let cid = clip.id
+        Task.detached(priority: .utility) {
+            guard let samples = AudioOfflineMixer.readStereoSamples(from: url, targetSampleRate: 8000) else { return }
+            let peaks = WaveformAnalyzer.analyze(samples: samples.left, binCount: 64).peaks
+            await MainActor.run {
+                self.videoClipWaveforms[cid] = peaks
+            }
+        }
+    }
+
+    public func quantizeSelectedMIDITrack(gridBeats: Double) {
+        guard let track = selectedAudioTrack, track.kind == .midi else { return }
+        mutateProject(actionKey: "audio.quantize") { proj in
+            let dIdx = proj.audioDocuments.firstIndex(where: { $0.id == proj.activeAudioDocID }) ?? 0
+            guard dIdx < proj.audioDocuments.count,
+                  let tIdx = proj.audioDocuments[dIdx].tracks.firstIndex(where: { $0.id == track.id }) else { return }
+            proj.audioDocuments[dIdx].tracks[tIdx].midiNotes = MIDIMath.quantize(
+                notes: proj.audioDocuments[dIdx].tracks[tIdx].midiNotes,
+                gridBeats: gridBeats
+            )
+        }
+    }
+
+    public func resizeMIDINote(trackID: UUID, noteID: UUID, durationBeats: Double) {
+        let clamped = max(0.125, min(8.0, durationBeats))
+        mutateWithoutRecording { proj in
+            let dIdx = proj.audioDocuments.firstIndex(where: { $0.id == proj.activeAudioDocID }) ?? 0
+            guard dIdx < proj.audioDocuments.count,
+                  let tIdx = proj.audioDocuments[dIdx].tracks.firstIndex(where: { $0.id == trackID }),
+                  let nIdx = proj.audioDocuments[dIdx].tracks[tIdx].midiNotes.firstIndex(where: { $0.id == noteID }) else { return }
+            proj.audioDocuments[dIdx].tracks[tIdx].midiNotes[nIdx].durationBeats = clamped
+        }
+    }
+
+    public func addMixBusTrack() {
+        let bus = AudioTrack(name: "Aux Bus", kind: .bus)
+        mutateProject(actionKey: "audio.trackKind.bus") { proj in
+            let dIdx = proj.audioDocuments.firstIndex(where: { $0.id == proj.activeAudioDocID }) ?? 0
+            guard dIdx < proj.audioDocuments.count else { return }
+            proj.audioDocuments[dIdx].tracks.append(bus)
+        }
+        selectedAudioTrackID = bus.id
+    }
+
+    public func openAUv3PluginUI(_ plugin: DiscoveredAUv3Plugin) {
+        auv3Host.openPluginWindow(componentDescription: plugin.componentDescription, title: plugin.name) { [weak self] err in
+            self?.statusMessage = err
+        }
+    }
+
+    private func handleIncomingCoreMIDINote(pitch: Int, velocity: Int) {
+        guard let track = selectedAudioTrack ?? activeAudioDocument?.tracks.first(where: { $0.kind == .midi }) else {
+            auditionMIDINote(pitch: pitch, preset: .piano)
+            return
+        }
+        auditionMIDINote(pitch: pitch, preset: track.instrumentPreset)
+        if audioEngine.isRecording {
+            let bpm = activeAudioDocument?.bpm ?? 120
+            let beat = max(0, audioPlayhead * bpm / 60.0)
+            let note = MIDINote(pitch: pitch, startBeat: beat, durationBeats: 0.5, velocity: velocity)
+            mutateWithoutRecording { proj in
+                let dIdx = proj.audioDocuments.firstIndex(where: { $0.id == proj.activeAudioDocID }) ?? 0
+                if let tIdx = proj.audioDocuments[dIdx].tracks.firstIndex(where: { $0.id == track.id }) {
+                    proj.audioDocuments[dIdx].tracks[tIdx].midiNotes.append(note)
+                }
+            }
+        }
+    }
+
     public func refreshClipThumbnails(for clip: VideoClip) {
         guard clipThumbnails[clip.id] == nil else { return }
         if case .videoAsset(let assetID) = clip.sourceKind,
@@ -2163,6 +2604,8 @@ public final class StudioViewModel {
                     refreshAudioWaveforms()
                     refreshHistogram()
                 }
+            case .psd:
+                importPSD(from: rawURL)
             case .image, .rawImage:
                 if let pkg = try? ensureTemporaryPackageIfNeeded(),
                    let entry = try? ProjectPackageStore().importAsset(from: rawURL, mediaKind: route == .rawImage ? .rawImage : .image, into: pkg) {
@@ -2715,9 +3158,14 @@ public final class StudioViewModel {
         case .image:
             switch chars {
             case "v": activeImageTool = .select; return true
+            case "a": activeImageTool = .directSelect; return true
             case "m": activeImageTool = .marquee; return true
+            case "l": activeImageTool = .lasso; return true
+            case "w": activeImageTool = .magicWand; return true
             case "p": activeImageTool = .pen; return true
             case "b": activeImageTool = .brush; return true
+            case "s": activeImageTool = .cloneStamp; return true
+            case "j": activeImageTool = .spotHeal; return true
             case "e": activeImageTool = .eraser; return true
             case "i": activeImageTool = .eyedropper; return true
             case "c":
@@ -2754,11 +3202,11 @@ public final class StudioViewModel {
                 break
             }
             switch chars {
-            case "j": shuttleVideo(stepSeconds: -1.0); return true
-            case "k":
-                if isVideoPlaying { toggleVideoPlayback() }
-                return true
-            case "l": shuttleVideo(stepSeconds: 1.0); return true
+            case "j": shuttleVideoRate(direction: -1); return true
+            case "k": shuttleVideoRate(direction: 0); return true
+            case "l": shuttleVideoRate(direction: 1); return true
+            case "i": markVideoInPoint(); return true
+            case "o": markVideoOutPoint(); return true
             case "b": splitSelectedVideoClipAtPlayhead(); return true
             case "n": isSnappingEnabled.toggle(); return true
             case "m": addMarkerAtPlayhead(); return true

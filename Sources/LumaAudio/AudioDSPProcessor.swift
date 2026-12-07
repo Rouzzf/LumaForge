@@ -47,6 +47,10 @@ public enum AudioDSPProcessor {
                 let mix = Float(fx.parameters["mix"]?.doubleValue ?? 0.25)
                 applySimpleDelay(timeMs: timeMs, mix: mix, left: &left, right: &right, sampleRate: sampleRate)
 
+            case "audio.pitchShift":
+                let semitones = fx.parameters["semitones"]?.doubleValue ?? 0
+                applyPitchShift(semitones: semitones, left: &left, right: &right)
+
             case "audio.chorus":
                 let depth = Float(fx.parameters["depth"]?.doubleValue ?? 0.35)
                 applySimpleDelay(timeMs: 18, mix: depth * 0.4, left: &left, right: &right, sampleRate: sampleRate)
@@ -169,6 +173,71 @@ public enum AudioDSPProcessor {
         for i in 0..<left.count {
             left[i] = left[i] * (1.0 - mix) + wetL[i] * mix
             right[i] = right[i] * (1.0 - mix) + wetR[i] * mix
+        }
+    }
+
+    /// Time-preserving granular Hann-window overlap-add pitch shifter (`semitones` in `-12...12`).
+    public static func applyPitchShift(semitones: Double, left: inout [Float], right: inout [Float]) {
+        guard abs(semitones) > 0.05, left.count > 512 else { return }
+        let ratio = pow(2.0, semitones / 12.0)
+        let winSize = 1024
+        let hop = 256
+        let srcL = left
+        let srcR = right
+        var outL = [Float](repeating: 0, count: srcL.count)
+        var outR = [Float](repeating: 0, count: srcR.count)
+        var norm = [Float](repeating: 0, count: srcL.count)
+
+        var win = [Float](repeating: 0, count: winSize)
+        for k in 0..<winSize {
+            win[k] = 0.5 * (1.0 - cos(2.0 * Float.pi * Float(k) / Float(winSize - 1)))
+        }
+
+        var pos = 0
+        while pos + winSize <= srcL.count {
+            for k in 0..<winSize {
+                let srcOffset = Double(k) * ratio
+                let srcIdx = pos + Int(srcOffset) % winSize
+                if srcIdx < srcL.count {
+                    let w = win[k]
+                    outL[pos + k] += srcL[srcIdx] * w
+                    outR[pos + k] += srcR[srcIdx] * w
+                    norm[pos + k] += w
+                }
+            }
+            pos += hop
+        }
+
+        for i in 0..<srcL.count {
+            if norm[i] > 0.01 {
+                left[i] = outL[i] / norm[i]
+                right[i] = outR[i] / norm[i]
+            }
+        }
+    }
+
+    /// Keyed sidechain compressor ducking `left`/`right` dynamically whenever `sidechain` exceeds `thresholdDB`.
+    public static func applySidechainCompression(
+        sidechain: [Float],
+        thresholdDB: Float = -22,
+        ratio: Float = 5.0,
+        left: inout [Float],
+        right: inout [Float]
+    ) {
+        let count = min(sidechain.count, min(left.count, right.count))
+        guard count > 0 else { return }
+        let thresh = pow(10.0, thresholdDB / 20.0)
+        var env: Float = 0
+        for i in 0..<count {
+            let key = abs(sidechain[i])
+            env = key > env ? (0.88 * env + 0.12 * key) : (0.9985 * env + 0.0015 * key)
+            if env > thresh {
+                let overDB = 20.0 * log10(env / max(1e-6, thresh))
+                let gainReduction = overDB * (1.0 - 1.0 / max(1.1, ratio))
+                let gain = pow(10.0, -gainReduction / 20.0)
+                left[i] *= gain
+                right[i] *= gain
+            }
         }
     }
 }

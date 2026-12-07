@@ -27,8 +27,8 @@ struct MetalCanvasView: NSViewRepresentable {
     var onPanDelta: ((CGSize) -> Void)? = nil
     var onTapNormalized: ((CGPoint) -> Void)? = nil
     var onDoubleTapNormalized: ((CGPoint) -> Void)? = nil
-    var onPaintBegin: ((CGPoint) -> Void)? = nil
-    var onPaintMove: ((CGPoint) -> Void)? = nil
+    var onPaintBegin: ((CGPoint, Double, Bool) -> Void)? = nil
+    var onPaintMove: ((CGPoint, Double) -> Void)? = nil
     var onPaintEnd: (() -> Void)? = nil
     var onDragBegin: (() -> Void)? = nil
     var onDragDelta: (CGSize) -> Void
@@ -98,8 +98,8 @@ struct MetalCanvasView: NSViewRepresentable {
         var onPanDelta: ((CGSize) -> Void)?
         var onTapNormalized: ((CGPoint) -> Void)?
         var onDoubleTapNormalized: ((CGPoint) -> Void)?
-        var onPaintBegin: ((CGPoint) -> Void)?
-        var onPaintMove: ((CGPoint) -> Void)?
+        var onPaintBegin: ((CGPoint, Double, Bool) -> Void)?
+        var onPaintMove: ((CGPoint, Double) -> Void)?
         var onPaintEnd: (() -> Void)?
         var onDragBegin: (() -> Void)?
         var onDragDelta: ((CGSize) -> Void)?
@@ -137,17 +137,19 @@ struct MetalCanvasView: NSViewRepresentable {
         override func mouseDown(with event: NSEvent) {
             let cur = convert(event.locationInWindow, from: nil)
             lastPoint = cur
-            isPanning = event.modifierFlags.contains(.option) || event.buttonNumber == 2
+            let altDown = event.modifierFlags.contains(.option)
+            isPanning = (!isPaintMode && altDown) || event.buttonNumber == 2
             if isPanning {
                 NSCursor.closedHand.push()
                 return
             }
 
+            let pressure = event.pressure > 0.01 ? Double(event.pressure) : 1.0
             let norm = normalizedPoint(for: cur)
             if isTapOnlyMode {
                 onTapNormalized?(norm)
             } else if isPaintMode {
-                onPaintBegin?(norm)
+                onPaintBegin?(norm, pressure, altDown)
             } else {
                 onTapNormalized?(norm)
                 if event.clickCount >= 2 {
@@ -159,6 +161,7 @@ struct MetalCanvasView: NSViewRepresentable {
 
         override func mouseDragged(with event: NSEvent) {
             let cur = convert(event.locationInWindow, from: nil)
+            let pressure = event.pressure > 0.01 ? Double(event.pressure) : 1.0
             if isPanning {
                 if let prev = lastPoint {
                     let delta = CGSize(width: cur.x - prev.x, height: cur.y - prev.y)
@@ -167,7 +170,7 @@ struct MetalCanvasView: NSViewRepresentable {
             } else if isTapOnlyMode {
                 onTapNormalized?(normalizedPoint(for: cur))
             } else if isPaintMode {
-                onPaintMove?(normalizedPoint(for: cur))
+                onPaintMove?(normalizedPoint(for: cur), pressure)
             } else if let prev = lastPoint {
                 let delta = CGSize(width: cur.x - prev.x, height: cur.y - prev.y)
                 onDragDelta?(delta)

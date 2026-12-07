@@ -2,24 +2,34 @@
 
 # LumaForge
 
-**LumaForge** is an open-source, lightweight, native macOS creative production suite unifying **Graphic & UI Design + Audio/DAW Production + Video Editing + AI Copilot** in a single Metal GPU-accelerated app (`v1.1.0`).
+**LumaForge** is an open-source, lightweight, native macOS creative production workstation unifying **Graphic & UI Design + Audio/DAW Production + Video Editing & Color + AI Copilot** in a single Metal GPU-accelerated app (`v1.2.0`).
 
-Engineered end-to-end with **Swift 6 + Metal GPU + CoreImage + AVFoundation**, LumaForge connects all three studios over an open `.luma` folder package format and a unified transactional undo/redo history engine.
-
----
-
-## What's New in v1.1.0
-
-- **10 Major World Languages (`LumaLocalization`)**: Full native UI localization with 100% key parity across **English, 简体中文, 繁體中文, 日本語, 한국어, Español, Français, Deutsch, Português (Brasil), and Русский**, automatic OS language detection on first launch, a 10-language switcher in both the toolbar & menu bar, and locale-matched on-device AI speech transcription.
-- **Photoshop-Style Top Context Options Bar + Pixel Rulers & Snap Guides (`⌘R`)**: Context-sensitive tool options bar docked above the canvas, live top/left pixel rulers (click to drop vertical/horizontal cyan guides, drag to reposition, snap layers within 10px, double-click to remove).
-- **Layer Grouping & Ungrouping (`⌘G` / `⇧⌘G`)**: Non-destructive `.group` containers preserving child paint strokes, color adjustments, effects, transforms, masks, and blend modes.
-- **Interactive 3-Way Color Wheels (Lift / Gamma / Gain)**: Real-time draggable HSV color wheels backed by GPU `CIColorMatrix` + `CIColorPolynomial` math for shadows, midtones, and highlights.
-- **Video Clip Fade Wedges & Audio Detachment**: Visual clip fade-in/fade-out wedges with compositor opacity ramps, plus one-click **Detach Audio** on `.videoAsset` clips for J-cuts and L-cuts.
-- **DAW Metronome & Piano Roll Velocity Lane**: Synthesized beat-accurate downbeat/upbeat metronome click track inside the streaming and offline audio mixer, plus interactive per-note MIDI velocity bars.
+Engineered end-to-end with **Swift 6 + Metal GPU + CoreImage + AVFoundation + CoreMIDI**, LumaForge connects all three studios over an open `.luma` folder package format and a unified transactional undo/redo history engine.
 
 ---
 
-## Supported Languages
+## What's New in v1.2.0 (Pro Workstation Edition)
+
+- **Pro Retouching, Selections & Print Pipeline (Photoshop-Grade)**:
+  - **Freehand Lasso (`L`) & Magic Wand Flood-Fill (`W`)** with adjustable tolerance and polygon masking (`MaskKind.polygon`).
+  - **Clone Stamp (`S`)** (`⌥+Click` source anchor), **Spot Healing (`J`)**, **Dodge & Burn** brushes, plus live **Stylus/Trackpad Pressure Sensitivity** (`NSEvent.pressure`).
+  - **Adobe Photoshop `.psd` Multi-Layer Binary Importer** (`PSDImporter`, supporting Raw & PackBits RLE channels), **16-bit Deep Color** export, **CMYK** print profile conversion, and real-time **CMYK Soft Proofing**.
+- **Pro Vector & UI Workflow (Figma / Illustrator-Grade)**:
+  - **Direct Selection (`A`)** for dragging individual Bézier anchors and cubic handles directly on the canvas.
+  - **Exact CoreGraphics Vector Boolean Operations** (**Union / Subtract / Intersect / Exclude** via `VectorBooleanEngine`).
+  - **Unified Multi-Selection Transform Box**, Photoshop-style Top Context Options Bar, Pixel Rulers & Magnetic Snap Guides (`⌘R`), Layer Grouping (`⌘G` / `⇧⌘G`), and **Visual History Snapshot Panel**.
+- **Pro NLE & Broadcast Color (Premiere / DaVinci-Grade)**:
+  - True variable-speed **J / K / L Shuttle Playback** (`-4x / -2x / -1x / 0 / 1x / 2x / 4x`) & **Three-Point In/Out (`I` / `O`) Range Extraction**.
+  - **Inline Audio Waveforms** rendered inside timeline video/audio clips.
+  - **Interactive Cubic Bézier Keyframe Graph Editor** (Newton-Raphson solver with draggable `cp1` / `cp2` tangent handles).
+  - **Broadcast Vectorscope (Rec.709 Cb/Cr + Skin-Tone I-Line)**, **Log Color Space Transforms (`Apple Log / S-Log3 / V-Log → Rec.709 / ACES Filmic CST`)**, and **6-Band Selective HSL Qualifier**, plus **3-Way Color Wheels (Lift / Gamma / Gain)**, clip Fade wedges, and Detach Audio.
+- **Pro Audio DAW (Logic / Ableton-Grade)**:
+  - Expandable **Multi-Bar Piano Roll** (`2–8` bars) with **draggable note duration handles**, **Beat Quantization (`1/4`, `1/8`, `1/16`)**, **Metronome**, and interactive **Velocity Lane**.
+  - **CoreMIDI Hardware Input** (`CoreMIDIInputManager`) for live audition & recording, **Send / Aux Mix Bus Routing**, keyed **Sidechain Compression**, granular overlap-add **Pitch Shift DSP**, and **Native AUv3 Plugin GUI Window Hosting** (`CoreAudioKit` floating studio panels).
+
+---
+
+## Supported Languages (10 Major Languages, 100% Parity)
 
 | Code | Language | Speech Locale |
 | :--- | :--- | :--- |
@@ -36,29 +46,6 @@ Engineered end-to-end with **Swift 6 + Metal GPU + CoreImage + AVFoundation**, L
 
 ---
 
-## Key Capabilities
-
-- **Tri-Studio Architecture (`⌘1` / `⌘2` / `⌘3`)**:
-  - Live cross-modal workflows (`Image -> Video`, `Audio -> Video`, `Video Frame -> Image`, `Video Audio -> Audio`).
-  - Unified **Media Bin (`⌘B`)** with asset type badges, `PROXY` status indicators, Finder reveal, one-click studio insertion, and unused-asset purge.
-  - 4 adaptive **Workspace Personas** (Easy Mode, Pro Design, Pro Editor, Developer) with collapsible progressive inspectors.
-- **Graphic & UI Design Studio**:
-  - Multi-layer compositing with `24` blend modes, **Figma-style multi-selection, 6-way align & H/V distribute**, **Layer Grouping (`⌘G` / `⇧⌘G`)**, **Pixel Rulers & Draggable Cyan Guides (`⌘R`)**, Top Context Options Bar, transform handles, H/V flip, and undoable Layer Flattening.
-  - **Rectangular Marquee (`M`)** with marching-ants overlay (Convert to Mask / Invert Mask / Crop to Selection) and **Vector Bézier Pen (`P`)** for resolution-independent curves & shapes.
-  - **O(1) incremental Paint Brush (`B`) & Eraser (`E`)**, **Eyedropper (`I`)**, **Mask Brush (`Q`)**, non-destructive **Canvas Crop (`C`)**, Camera RAW (`CIRAWFilter`), 3D `.usdz`/`.obj` layers (`SceneKit`), `.cube` 3D LUTs, `30` Metal/CoreImage effects, and Apple Vision one-click subject cutout.
-  - **Design Tokens & Developer Handoff**: Curated & custom brand Color Tokens, one-click **SwiftUI / CSS code snippet** copy, **W3C SVG Vector (`.svg`)** export, and **`@1x / @2x / @3x` UI Asset Slice** export (`PNG / JPEG / TIFF / HEIC / WebP / BMP / PDF`).
-- **Audio & DAW Studio**:
-  - Multi-track waveform & FFT spectrogram (`vDSP`) with **hardware-clock playhead**, synthesized **Metronome Click Track**, and draggable/trimmable/splittable audio clips (`AudioClipMath`).
-  - Interactive **Volume Automation envelope curves**, **AI Auto-Duck Music under Voice**, live microphone recording, **Piano Roll MIDI editor with interactive Velocity Lane** (`piano`, `synthPad`, `bass`, `drumKit`), `12` built-in DSP effects + AUv3 hosting, and LUFS loudness export (`WAV / FLAC / AAC / ALAC / AIFF / CAF / MIDI`).
-- **Video & Color Studio**:
-  - `AVAssetReader` hardware sequential decoding, **720p H.264 Proxy transcoding & playback toggle**, embedded `.mp4` audio mixing synced to the hardware audio clock, and **Detach Audio** for J/L cuts.
-  - **3-Way Color Wheels (Lift / Gamma / Gain)**, Tone Curve, 3D LUTs, `5`-channel **Eased Keyframe Animation** with timeline-draggable diamonds, clip **Fade In / Fade Out wedges**, **Curve Speed Ramping**, one-click **Freeze Frame (`⇧F`)**, broadcast **Scopes (Histogram / Luma Waveform / RGB Parade)**, SMPTE `HH:MM:SS:FF` timecode, loop playback, full `.srt`/`.vtt` subtitle editing & export, and cancellable **H.264 / HEVC / ProRes 422 & 4444 / GIF / PNG Sequence / FCPXML** export.
-- **Reliability & Extensibility**:
-  - Background atomic crash recovery snapshots with startup restore banner & native macOS `⌘Q` unsaved-changes quit guard.
-  - Open `.luma` folder package format, runtime `.metal` compute shader plugins, sandboxed `JavaScriptCore` script plugins, and built-in **MCP Server** (`--mcp-server` JSON-RPC 2.0).
-
----
-
 ## Keyboard Shortcuts
 
 | Shortcut | Scope | Action |
@@ -66,25 +53,26 @@ Engineered end-to-end with **Swift 6 + Metal GPU + CoreImage + AVFoundation**, L
 | `⌘1` / `⌘2` / `⌘3` | Global | Switch Image / Audio / Video Studio |
 | `⌘K` / `⌘B` / `⌘I` | Global | Command Palette / Media Bin / AI Copilot |
 | `⌥⌘L` | Global | Cycle UI Language (10 Languages) |
-| `⌘Z` / `⇧⌘Z` | Global | Undo / Redo |
+| `⌘Z` / `⇧⌘Z` | Global | Undo / Redo (plus clickable History Panel) |
 | `⌘S` / `⇧⌘S` / `⌘E` | Global | Save / Save As / Export |
 | `⌘+` / `⌘-` / `⌘0` | Global | Zoom In / Zoom Out / Reset Fit |
 | `Space` | Audio & Video | Play / Pause |
 | `Delete` / `⇧+Delete` | All Studios | Delete Selection / Ripple Delete (Video) |
-| `V` / `M` / `P` / `B` / `E` / `I` / `C` / `Q` / `T` | Image Studio | Select / Marquee / Pen / Brush / Eraser / Eyedropper / Crop / Mask Brush / Text |
+| `V` / `A` / `M` / `L` / `W` | Image Studio | Select / Direct Select / Marquee / Lasso / Magic Wand |
+| `P` / `B` / `S` / `J` / `E` | Image Studio | Pen / Brush / Clone Stamp (`⌥+Click`) / Spot Heal / Eraser |
+| `I` / `C` / `Q` / `T` / `[` / `]` | Image Studio | Eyedropper / Crop / Mask Brush / Text / Brush Size |
 | `⌘G` / `⇧⌘G` / `⌘R` | Image Studio | Group Layers / Ungroup Layers / Toggle Rulers & Guides |
-| `[` / `]` | Image Studio | Decrease / Increase Brush Size |
-| `J` / `K` / `L` / `←` / `→` | Video Studio | Shuttle -1s / Pause / Shuttle +1s / Frame Step |
-| `B` / `N` / `M` / `⇧F` | Video Studio | Split Clip / Toggle Magnetic Snap / Add Marker / Insert Freeze Frame |
-| `R` / `A` / `B` | Audio Studio | Record / Toggle Volume Automation / Split Audio Clip |
+| `J` / `K` / `L` / `←` / `→` | Video Studio | Shuttle `-4x..+4x` / Pause / Frame Step |
+| `I` / `O` / `B` / `N` / `M` / `⇧F` | Video Studio | Mark In / Mark Out / Split / Snap / Marker / Freeze Frame |
+| `R` / `A` / `B` | Audio Studio | Record (incl. CoreMIDI) / Automation / Split Clip |
 
 ---
 
 ## Download & Install
 
 Download the latest macOS release from [GitHub Releases](https://github.com/Rouzzf/LumaForge/releases) (Apple Silicon / macOS 14.0+):
-- `LumaForge-v1.1.0-macOS.dmg` (drag-and-drop installer)
-- `LumaForge-v1.1.0-macOS-arm64.zip`
+- `LumaForge-v1.2.0-macOS.dmg` (drag-and-drop installer)
+- `LumaForge-v1.2.0-macOS-arm64.zip`
 
 > **First Launch Note (Ad-hoc Signed)**: If macOS Gatekeeper warns on first open for an ad-hoc signed open-source build, run:
 > ```bash
@@ -99,14 +87,14 @@ Requirements: macOS 14.0+ (Apple Silicon recommended), Xcode 16+ / Swift 6+.
 
 | Module | Responsibility |
 | :--- | :--- |
-| `LumaCore` | `.luma` package storage, documents, guides, grouping, command history, keyframe & timeline math |
+| `LumaCore` | `.luma` package storage, documents, guides, grouping, history jump, Bézier & timeline math |
 | `LumaLocalization` | 10-language JSON localization tables, OS language auto-detection & plugin locale overrides |
-| `LumaRender` | Metal / CoreImage GPU renderer, 3-way Color Wheels, RAW develop, SceneKit 3D, SVG export |
-| `LumaAudio` | Streaming `AVAudioEngine` hardware clock, metronome, DSP rack, LUFS mixer & MIDI synthesizer |
+| `LumaRender` | Metal/CoreImage GPU renderer, 3-way wheels, CST, HSL, Vector Booleans, PSD parser, 16-bit & CMYK |
+| `LumaAudio` | Streaming `AVAudioEngine`, CoreMIDI input, Aux Bus & Sidechain mixer, Pitch Shift DSP & MIDI synth |
 | `LumaVideo` | `AVAssetReader` sequential decode, proxy transcoding, fade-ramps, ProRes/HEVC/GIF/FCPXML export |
 | `LumaAI` | Built-in local + OpenAI / Ollama / Claude copilot, Auto-Color, Beat Detection, Auto-Duck, Vision/Speech |
-| `LumaPlugins` | Runtime Metal shader compiler hooks, `JavaScriptCore` scripts, AUv3 host & stdio MCP Server |
-| `LumaForge` | SwiftUI native Tri-Studio desktop workspace |
+| `LumaPlugins` | Runtime Metal shader compiler hooks, `JavaScriptCore` scripts, AUv3 discovery & stdio MCP Server |
+| `LumaForge` | SwiftUI native Tri-Studio workstation & floating AUv3 Cocoa UI host |
 
 ```bash
 # Build & run all automated test suites

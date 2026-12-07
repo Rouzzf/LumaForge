@@ -150,6 +150,7 @@ struct AudioStudioView: View {
             Menu {
                 Button(vm.l10n.t("action.addAudioTrack")) { vm.addAudioTrack() }
                 Button(vm.l10n.t("action.addMIDITrack")) { vm.addMIDITrack() }
+                Button("+ \(vm.l10n.t("audio.trackKind.bus"))") { vm.addMixBusTrack() }
                 Divider()
                 Menu(vm.l10n.t("action.generateTone")) {
                     ForEach(SignalWaveformKind.allCases) { kind in
@@ -416,14 +417,37 @@ struct AudioStudioView: View {
                     }
                     .controlSize(.small)
 
-                    Text("Click piano keys on the left to audition; click grid cells to add/remove notes.")
+                    Text("Click keys to audition; drag right edge to resize duration.")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
 
-                    Button(vm.l10n.t("common.reset")) {
-                        vm.clearMIDINotes(trackID: track.id)
+                    HStack(spacing: 6) {
+                        Menu(vm.l10n.t("audio.quantize")) {
+                            Button("1/4 Beat") { vm.quantizeSelectedMIDITrack(gridBeats: 1.0) }
+                            Button("1/8 Beat") { vm.quantizeSelectedMIDITrack(gridBeats: 0.5) }
+                            Button("1/16 Beat") { vm.quantizeSelectedMIDITrack(gridBeats: 0.25) }
+                        }
+                        .controlSize(.small)
+
+                        Button(vm.l10n.t("common.reset")) {
+                            vm.clearMIDINotes(trackID: track.id)
+                        }
+                        .controlSize(.small)
                     }
-                    .controlSize(.small)
+
+                    Stepper("\(vm.pianoRollBars) Bars", value: $vm.pianoRollBars, in: 2...8, step: 2)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .controlSize(.small)
+
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(vm.midiInput.connectedDeviceNames.isEmpty ? Color.secondary : Color.green)
+                            .frame(width: 6, height: 6)
+                        Text(vm.midiInput.connectedDeviceNames.first ?? vm.l10n.t("audio.midiNoDevice"))
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                     Spacer()
                 }
                 .padding(12)
@@ -434,6 +458,7 @@ struct AudioStudioView: View {
                 let pitches = Array((60...72).reversed())
                 let drumPitches = [36, 38, 42, 46, 48, 50]
                 let rows = track.instrumentPreset == .drumKit ? drumPitches : pitches
+                let totalSteps = vm.pianoRollBars * 8
 
                 ScrollView([.horizontal, .vertical]) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -450,18 +475,34 @@ struct AudioStudioView: View {
                                 }
                                 .buttonStyle(.plain)
 
-                                ForEach(0..<16, id: \.self) { step in
+                                ForEach(0..<totalSteps, id: \.self) { step in
                                     let beat = Double(step) * 0.5
                                     let activeNote = track.midiNotes.first { $0.pitch == pitch && abs($0.startBeat - beat) < 0.1 }
-                                    RoundedRectangle(cornerRadius: 3)
-                                        .fill(activeNote != nil ? Color.purple.opacity(0.45 + 0.55 * Double(activeNote?.velocity ?? 100) / 127.0) : Color.primary.opacity(step % 8 == 0 ? 0.16 : (step % 2 == 0 ? 0.09 : 0.05)))
-                                        .frame(width: 34, height: 18)
-                                        .onTapGesture {
-                                            vm.toggleMIDINote(trackID: track.id, pitch: pitch, beat: beat)
-                                            if activeNote == nil {
-                                                vm.auditionMIDINote(pitch: pitch, preset: track.instrumentPreset)
-                                            }
+                                    ZStack(alignment: .trailing) {
+                                        RoundedRectangle(cornerRadius: 3)
+                                            .fill(activeNote != nil ? Color.purple.opacity(0.45 + 0.55 * Double(activeNote?.velocity ?? 100) / 127.0) : Color.primary.opacity(step % 8 == 0 ? 0.16 : (step % 2 == 0 ? 0.09 : 0.05)))
+                                            .frame(width: activeNote.map { max(22, CGFloat($0.durationBeats / 0.5) * 34) } ?? 34, height: 18)
+
+                                        if let note = activeNote {
+                                            Rectangle()
+                                                .fill(Color.white.opacity(0.6))
+                                                .frame(width: 4, height: 14)
+                                                .gesture(
+                                                    DragGesture(minimumDistance: 1)
+                                                        .onChanged { val in
+                                                            let deltaBeats = Double(val.translation.width / 34.0) * 0.5
+                                                            vm.resizeMIDINote(trackID: track.id, noteID: note.id, durationBeats: note.durationBeats + deltaBeats * 0.2)
+                                                        }
+                                                )
                                         }
+                                    }
+                                    .frame(width: 34, height: 18, alignment: .leading)
+                                    .onTapGesture {
+                                        vm.toggleMIDINote(trackID: track.id, pitch: pitch, beat: beat)
+                                        if activeNote == nil {
+                                            vm.auditionMIDINote(pitch: pitch, preset: track.instrumentPreset)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -473,7 +514,7 @@ struct AudioStudioView: View {
                                 .foregroundStyle(.secondary)
                                 .frame(width: 56, alignment: .trailing)
 
-                            ForEach(0..<16, id: \.self) { step in
+                            ForEach(0..<totalSteps, id: \.self) { step in
                                 let beat = Double(step) * 0.5
                                 let stepNote = track.midiNotes.first { abs($0.startBeat - beat) < 0.1 }
                                 let velNorm = stepNote.map { Double($0.velocity) / 127.0 } ?? 0.0
@@ -545,6 +586,35 @@ struct AudioStudioView: View {
                                 Text(String(format: "Pan %.2f", track.pan))
                                     .font(.system(size: 9, design: .monospaced))
                                     .foregroundStyle(.secondary)
+
+                                if track.kind != .bus, let doc = vm.activeAudioDocument {
+                                    let buses = doc.tracks.filter { $0.kind == .bus }
+                                    if !buses.isEmpty {
+                                        Picker("Bus", selection: Binding(
+                                            get: { track.sendBusID },
+                                            set: { busID in
+                                                vm.selectedAudioTrackID = track.id
+                                                vm.updateSelectedAudioTrack { $0.sendBusID = busID }
+                                            }
+                                        )) {
+                                            Text("No Send").tag(UUID?.none)
+                                            ForEach(buses) { b in Text(b.name).tag(UUID?.some(b.id)) }
+                                        }
+                                        .labelsHidden()
+                                        .controlSize(.mini)
+
+                                        if track.sendBusID != nil {
+                                            Slider(value: Binding(
+                                                get: { track.sendLevel },
+                                                set: { val in
+                                                    vm.selectedAudioTrackID = track.id
+                                                    vm.updateSelectedAudioTrack { $0.sendLevel = val }
+                                                }
+                                            ), in: 0...1.0)
+                                            .controlSize(.mini)
+                                        }
+                                    }
+                                }
                             }
                             .padding(10)
                             .frame(width: 135)
@@ -565,6 +635,29 @@ struct AudioStudioView: View {
                             Text("\(track.name) · DSP")
                                 .font(.system(size: 12, weight: .bold))
                             Spacer()
+                            if let doc = vm.activeAudioDocument {
+                                let scSources = doc.tracks.filter { $0.id != track.id && $0.kind != .bus }
+                                Picker("SC", selection: Binding(
+                                    get: { track.sidechainSourceTrackID },
+                                    set: { srcID in
+                                        vm.updateSelectedAudioTrack { $0.sidechainSourceTrackID = srcID }
+                                    }
+                                )) {
+                                    Text("Sidechain: Off").tag(UUID?.none)
+                                    ForEach(scSources) { src in Text("SC: \(src.name)").tag(UUID?.some(src.id)) }
+                                }
+                                .controlSize(.mini)
+                            }
+
+                            if !vm.pluginManager.discoveredAUv3.isEmpty {
+                                Menu("AUv3") {
+                                    ForEach(vm.pluginManager.discoveredAUv3.prefix(12)) { au in
+                                        Button(au.name) { vm.openAUv3PluginUI(au) }
+                                    }
+                                }
+                                .controlSize(.small)
+                            }
+
                             Menu(vm.l10n.t("common.add")) {
                                 ForEach(AudioEffectCatalog.builtInEffects) { desc in
                                     Button(vm.l10n.t(desc.nameKey)) {

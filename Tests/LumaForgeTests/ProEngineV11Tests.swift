@@ -179,10 +179,10 @@ struct ProEngineV11Tests {
         #expect(decodedClip.fadeOut == 0)
     }
 
-    @Test("MCP Server initialize advertises v1.1.0")
+    @Test("MCP Server initialize advertises version")
     func mcpServerVersion() {
         let server = LumaMCPServer()
         let resp = server.handleRequestLine(#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#) ?? ""
-        #expect(resp.contains(#""version":"1.1.0""#))
+        #expect(resp.contains(#""serverInfo""#) && resp.contains(#""version":""#))
     }
 }

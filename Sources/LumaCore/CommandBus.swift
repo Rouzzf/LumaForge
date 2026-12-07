@@ -95,6 +95,28 @@ public final class CommandHistory {
         redoStack.removeAll()
         cancelTransaction()
     }
+
+    /// Jumps directly to an index inside `undoStack` (`0` restores before the oldest recorded action).
+    public func jumpTo(undoIndex targetIdx: Int) -> LumaProject? {
+        guard targetIdx >= 0 && targetIdx < undoStack.count else { return nil }
+        let stepsToUndo = undoStack.count - targetIdx
+        var restored: LumaProject?
+        for _ in 0..<stepsToUndo {
+            restored = undo()
+        }
+        return restored
+    }
+
+    /// Jumps directly forward into `redoStack` (`0` = first redoable state, `redoStack.count - 1` = latest redoable state).
+    public func jumpToRedo(index targetIdx: Int) -> LumaProject? {
+        guard targetIdx >= 0 && targetIdx < redoStack.count else { return nil }
+        let stepsToRedo = (redoStack.count - 1) - targetIdx + 1
+        var restored: LumaProject?
+        for _ in 0..<stepsToRedo {
+            restored = redo()
+        }
+        return restored
+    }
 }
 
 public struct StudioActionDescriptor: Identifiable, Sendable, Hashable {
@@ -169,6 +191,15 @@ public enum ActionCatalog {
         StudioActionDescriptor(id: "layer.group", titleKey: "action.groupLayers", categoryKey: "cat.image", shortcutHint: "⌘G", iconName: "folder", studioScope: .image),
         StudioActionDescriptor(id: "layer.ungroup", titleKey: "action.ungroupLayers", categoryKey: "cat.image", shortcutHint: "⇧⌘G", iconName: "folder.badge.minus", studioScope: .image),
         StudioActionDescriptor(id: "video.detachAudio", titleKey: "video.detachAudio", categoryKey: "cat.video", shortcutHint: "", iconName: "waveform.path.ecg", studioScope: .video),
-        StudioActionDescriptor(id: "audio.toggleMetronome", titleKey: "audio.metronome", categoryKey: "cat.audio", shortcutHint: "", iconName: "metronome", studioScope: .audio)
+        StudioActionDescriptor(id: "audio.toggleMetronome", titleKey: "audio.metronome", categoryKey: "cat.audio", shortcutHint: "", iconName: "metronome", studioScope: .audio),
+        StudioActionDescriptor(id: "image.importPSD", titleKey: "action.importPSD", categoryKey: "cat.image", shortcutHint: "", iconName: "doc.richtext", studioScope: .image),
+        StudioActionDescriptor(id: "image.booleanUnion", titleKey: "boolean.union", categoryKey: "cat.image", shortcutHint: "", iconName: "square.on.square", studioScope: .image),
+        StudioActionDescriptor(id: "image.booleanSubtract", titleKey: "boolean.subtract", categoryKey: "cat.image", shortcutHint: "", iconName: "square.on.square.dashed", studioScope: .image),
+        StudioActionDescriptor(id: "view.toggleHistory", titleKey: "history.title", categoryKey: "cat.edit", shortcutHint: "", iconName: "clock.arrow.circlepath"),
+        StudioActionDescriptor(id: "view.cmykProof", titleKey: "view.cmykProof", categoryKey: "cat.image", shortcutHint: "", iconName: "printer", studioScope: .image),
+        StudioActionDescriptor(id: "video.markIn", titleKey: "video.markIn", categoryKey: "cat.video", shortcutHint: "I", iconName: "bracket.square", studioScope: .video),
+        StudioActionDescriptor(id: "video.markOut", titleKey: "video.markOut", categoryKey: "cat.video", shortcutHint: "O", iconName: "bracket.square", studioScope: .video),
+        StudioActionDescriptor(id: "video.extractRange", titleKey: "video.extractRange", categoryKey: "cat.video", shortcutHint: "", iconName: "scissors.badge.ellipsis", studioScope: .video),
+        StudioActionDescriptor(id: "audio.quantizeMIDI", titleKey: "audio.quantize", categoryKey: "cat.audio", shortcutHint: "", iconName: "grid", studioScope: .audio)
     ]
 }

@@ -467,6 +467,9 @@ public struct AudioTrack: Codable, Equatable, Hashable, Sendable, Identifiable {
     public var soundFontAssetID: UUID?
     public var effects: [EffectInstance]
     public var volumeAutomation: [Keyframe<Double>]
+    public var sendBusID: UUID?
+    public var sendLevel: Double
+    public var sidechainSourceTrackID: UUID?
 
     public init(
         id: UUID = UUID(),
@@ -482,7 +485,10 @@ public struct AudioTrack: Codable, Equatable, Hashable, Sendable, Identifiable {
         instrumentPreset: InstrumentPreset = .piano,
         soundFontAssetID: UUID? = nil,
         effects: [EffectInstance] = [],
-        volumeAutomation: [Keyframe<Double>] = []
+        volumeAutomation: [Keyframe<Double>] = [],
+        sendBusID: UUID? = nil,
+        sendLevel: Double = 0.0,
+        sidechainSourceTrackID: UUID? = nil
     ) {
         self.id = id
         self.name = name
@@ -498,6 +504,30 @@ public struct AudioTrack: Codable, Equatable, Hashable, Sendable, Identifiable {
         self.soundFontAssetID = soundFontAssetID
         self.effects = effects
         self.volumeAutomation = volumeAutomation
+        self.sendBusID = sendBusID
+        self.sendLevel = sendLevel
+        self.sidechainSourceTrackID = sidechainSourceTrackID
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        kind = try c.decodeIfPresent(AudioTrackKind.self, forKey: .kind) ?? .audio
+        volume = try c.decodeIfPresent(Double.self, forKey: .volume) ?? 0.85
+        pan = try c.decodeIfPresent(Double.self, forKey: .pan) ?? 0.0
+        isMuted = try c.decodeIfPresent(Bool.self, forKey: .isMuted) ?? false
+        isSolo = try c.decodeIfPresent(Bool.self, forKey: .isSolo) ?? false
+        isArmedForRecord = try c.decodeIfPresent(Bool.self, forKey: .isArmedForRecord) ?? false
+        clips = try c.decodeIfPresent([AudioClip].self, forKey: .clips) ?? []
+        midiNotes = try c.decodeIfPresent([MIDINote].self, forKey: .midiNotes) ?? []
+        instrumentPreset = try c.decodeIfPresent(InstrumentPreset.self, forKey: .instrumentPreset) ?? .piano
+        soundFontAssetID = try c.decodeIfPresent(UUID.self, forKey: .soundFontAssetID)
+        effects = try c.decodeIfPresent([EffectInstance].self, forKey: .effects) ?? []
+        volumeAutomation = try c.decodeIfPresent([Keyframe<Double>].self, forKey: .volumeAutomation) ?? []
+        sendBusID = try c.decodeIfPresent(UUID.self, forKey: .sendBusID)
+        sendLevel = try c.decodeIfPresent(Double.self, forKey: .sendLevel) ?? 0.0
+        sidechainSourceTrackID = try c.decodeIfPresent(UUID.self, forKey: .sidechainSourceTrackID)
     }
 }
 
@@ -715,6 +745,8 @@ public struct VideoDocument: Codable, Equatable, Hashable, Sendable, Identifiabl
     public var subtitles: [SubtitleCue]
     public var subtitleStyle: TextStyleSpec
     public var markers: [TimelineMarker]
+    public var inPoint: Double?
+    public var outPoint: Double?
 
     public init(
         id: UUID = UUID(),
@@ -734,7 +766,9 @@ public struct VideoDocument: Codable, Equatable, Hashable, Sendable, Identifiabl
             strokeWidth: 3,
             backgroundColor: ColorRGBA(r: 0, g: 0, b: 0, a: 0.45)
         ),
-        markers: [TimelineMarker] = []
+        markers: [TimelineMarker] = [],
+        inPoint: Double? = nil,
+        outPoint: Double? = nil
     ) {
         self.id = id
         self.name = name
@@ -746,6 +780,32 @@ public struct VideoDocument: Codable, Equatable, Hashable, Sendable, Identifiabl
         self.subtitles = subtitles
         self.subtitleStyle = subtitleStyle
         self.markers = markers
+        self.inPoint = inPoint
+        self.outPoint = outPoint
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        width = try c.decode(Int.self, forKey: .width)
+        height = try c.decode(Int.self, forKey: .height)
+        fps = try c.decodeIfPresent(Double.self, forKey: .fps) ?? 30.0
+        backgroundColor = try c.decodeIfPresent(ColorRGBA.self, forKey: .backgroundColor) ?? .black
+        tracks = try c.decodeIfPresent([TimelineTrack].self, forKey: .tracks) ?? []
+        subtitles = try c.decodeIfPresent([SubtitleCue].self, forKey: .subtitles) ?? []
+        subtitleStyle = try c.decodeIfPresent(TextStyleSpec.self, forKey: .subtitleStyle) ?? TextStyleSpec(
+            text: "",
+            fontName: "SFProDisplay-Semibold",
+            fontSize: 42,
+            color: .white,
+            strokeColor: .black,
+            strokeWidth: 3,
+            backgroundColor: ColorRGBA(r: 0, g: 0, b: 0, a: 0.45)
+        )
+        markers = try c.decodeIfPresent([TimelineMarker].self, forKey: .markers) ?? []
+        inPoint = try c.decodeIfPresent(Double.self, forKey: .inPoint)
+        outPoint = try c.decodeIfPresent(Double.self, forKey: .outPoint)
     }
 
     public var durationSeconds: Double {

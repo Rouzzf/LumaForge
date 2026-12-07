@@ -79,11 +79,15 @@ struct PluginManagerView: View {
                     ScrollView(.horizontal) {
                         HStack(spacing: 8) {
                             ForEach(vm.pluginManager.discoveredAUv3.prefix(12)) { au in
-                                VStack(alignment: .leading, spacing: 2) {
+                                VStack(alignment: .leading, spacing: 4) {
                                     Text(au.name).font(.system(size: 11, weight: .medium)).lineLimit(1)
                                     Text("\(au.manufacturer) · \(au.typeDescription)")
                                         .font(.system(size: 9))
                                         .foregroundStyle(.secondary)
+                                    Button(vm.l10n.t("audio.openAUv3")) {
+                                        vm.openAUv3PluginUI(au)
+                                    }
+                                    .controlSize(.mini)
                                 }
                                 .padding(8)
                                 .frame(width: 170, alignment: .leading)

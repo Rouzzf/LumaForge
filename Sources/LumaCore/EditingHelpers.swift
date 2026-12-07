@@ -9,6 +9,7 @@ public enum DroppedFileRoute: String, Equatable, Sendable {
     case midi
     case video
     case subtitle
+    case psd
     case lumaProject
     case unknown
 }
@@ -26,6 +27,7 @@ public enum MediaFileRouter {
     public static func classify(url: URL) -> DroppedFileRoute {
         let ext = url.pathExtension.lowercased()
         if ext == "luma" { return .lumaProject }
+        if ext == "psd" { return .psd }
         if imageExts.contains(ext) { return .image }
         if rawExts.contains(ext) { return .rawImage }
         if model3DExts.contains(ext) { return .model3D }
@@ -198,6 +200,75 @@ public enum TimelineMath {
         let mm = (totalSecs / 60) % 60
         let hh = totalSecs / 3600
         return String(format: "%02d:%02d:%02d:%02d", hh, mm, ss, ff)
+    }
+
+    /// Three-point In-to-Out range extraction across all unlocked tracks, trimming overlaps and rippling subsequent clips left.
+    @discardableResult
+    public static func extractRange(inTime: Double, outTime: Double, in document: inout VideoDocument) -> Bool {
+        let start = max(0, inTime)
+        let end = max(start, outTime)
+        let span = end - start
+        guard span > 0.05 else { return false }
+
+        var touched = false
+        for tIdx in document.tracks.indices where !document.tracks[tIdx].isLocked {
+            var nextClips: [VideoClip] = []
+            for clip in document.tracks[tIdx].clips {
+                let cStart = clip.startTime
+                let cEnd = clip.startTime + clip.duration
+                if cEnd <= start {
+                    nextClips.append(clip)
+                } else if cStart >= end {
+                    var shifted = clip
+                    shifted.startTime = max(0, cStart - span)
+                    nextClips.append(shifted)
+                    touched = true
+                } else if cStart >= start && cEnd <= end {
+                    touched = true
+                    // completely removed
+                } else if cStart < start && cEnd > end {
+                    var left = clip
+                    left.duration = max(0.1, start - cStart)
+                    nextClips.append(left)
+
+                    var right = clip
+                    right.id = UUID()
+                    right.startTime = start
+                    right.trimIn = clip.trimIn + (end - cStart) * max(0.1, clip.speed)
+                    right.duration = max(0.1, cEnd - end)
+                    nextClips.append(right)
+                    touched = true
+                } else if cStart < start {
+                    var left = clip
+                    left.duration = max(0.1, start - cStart)
+                    nextClips.append(left)
+                    touched = true
+                } else {
+                    var right = clip
+                    right.startTime = start
+                    right.trimIn = clip.trimIn + (end - cStart) * max(0.1, clip.speed)
+                    right.duration = max(0.1, cEnd - end)
+                    nextClips.append(right)
+                    touched = true
+                }
+            }
+            document.tracks[tIdx].clips = nextClips.sorted { $0.startTime < $1.startTime }
+        }
+        return touched
+    }
+}
+
+public enum MIDIMath {
+    /// Quantizes MIDI note start times to the nearest grid beat division (e.g., 0.25 = 1/16, 0.5 = 1/8, 1.0 = 1/4).
+    public static func quantize(notes: [MIDINote], gridBeats: Double) -> [MIDINote] {
+        let step = max(0.0625, gridBeats)
+        return notes.map { note in
+            var copy = note
+            let snappedBeat = (note.startBeat / step).rounded() * step
+            copy.startBeat = max(0, snappedBeat)
+            copy.durationBeats = max(step * 0.5, note.durationBeats)
+            return copy
+        }
     }
 }
 

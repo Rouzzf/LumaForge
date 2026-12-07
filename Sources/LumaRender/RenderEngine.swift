@@ -36,17 +36,27 @@ public struct VideoScopesData: Equatable, Sendable {
     public let red: [[Float]]
     public let green: [[Float]]
     public let blue: [[Float]]
+    public let vectorscope: [[Float]]
 
-    public init(columns: Int, bins: Int, luma: [[Float]], red: [[Float]], green: [[Float]], blue: [[Float]]) {
+    public init(
+        columns: Int,
+        bins: Int,
+        luma: [[Float]],
+        red: [[Float]],
+        green: [[Float]],
+        blue: [[Float]],
+        vectorscope: [[Float]] = []
+    ) {
         self.columns = columns
         self.bins = bins
         self.luma = luma
         self.red = red
         self.green = green
         self.blue = blue
+        self.vectorscope = vectorscope
     }
 
-    public static let empty = VideoScopesData(columns: 48, bins: 24, luma: [], red: [], green: [], blue: [])
+    public static let empty = VideoScopesData(columns: 48, bins: 24, luma: [], red: [], green: [], blue: [], vectorscope: [])
 }
 
 public enum ImageExportFormat: String, CaseIterable, Sendable, Identifiable {
@@ -212,16 +222,139 @@ public final class RenderEngine: @unchecked Sendable {
         project: LumaProject? = nil,
         packageURL: URL? = nil,
         time: Double = 0,
-        scale: Double = 1.0
+        scale: Double = 1.0,
+        bitDepth: ExportBitDepth = .bit8,
+        colorProfile: ExportColorProfile? = nil
     ) -> CGImage? {
         var ciImage = render(document: document, project: project, packageURL: packageURL, time: time)
         if abs(scale - 1.0) > 0.01 {
             ciImage = ciImage.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         }
-        let targetSpace = document.colorSpace == .displayP3
-            ? (CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB())
-            : (CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB())
-        return ciContext.createCGImage(ciImage, from: ciImage.extent, format: .RGBA8, colorSpace: targetSpace)
+        let resolvedProfile = colorProfile ?? (document.colorSpace == .displayP3 ? .displayP3 : .sRGB)
+        let rgbSpace = (resolvedProfile == .displayP3
+            ? CGColorSpace(name: CGColorSpace.displayP3)
+            : CGColorSpace(name: CGColorSpace.sRGB)) ?? CGColorSpaceCreateDeviceRGB()
+
+        let format: CIFormat = (bitDepth == .bit16) ? .RGBA16 : .RGBA8
+        guard let cg = ciContext.createCGImage(ciImage, from: ciImage.extent, format: format, colorSpace: rgbSpace) else {
+            return nil
+        }
+        if resolvedProfile == .cmyk, let cmykSpace = CGColorSpace(name: CGColorSpace.genericCMYK) {
+            return convertCGImage(cg, to: cmykSpace, alphaInfo: .none) ?? cg
+        }
+        return cg
+    }
+
+    private func convertCGImage(_ cg: CGImage, to space: CGColorSpace, alphaInfo: CGImageAlphaInfo) -> CGImage? {
+        guard let ctx = CGContext(
+            data: nil,
+            width: cg.width,
+            height: cg.height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: space,
+            bitmapInfo: alphaInfo.rawValue
+        ) else { return nil }
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
+        return ctx.makeImage()
+    }
+
+    /// Simulates print CMYK gamut mapping inside an RGB CIImage for real-time Soft Proofing.
+    public func applyCMYKSoftProof(to image: CIImage) -> CIImage {
+        let extent = image.extent
+        guard !extent.isInfinite, extent.width >= 1, extent.height >= 1,
+              let srgb = CGColorSpace(name: CGColorSpace.sRGB),
+              let cmyk = CGColorSpace(name: CGColorSpace.genericCMYK),
+              let rgbCG = ciContext.createCGImage(image, from: extent, format: .RGBA8, colorSpace: srgb),
+              let cmykCG = convertCGImage(rgbCG, to: cmyk, alphaInfo: .none),
+              let backRGB = convertCGImage(cmykCG, to: srgb, alphaInfo: .premultipliedLast) else {
+            return image
+        }
+        return CIImage(cgImage: backRGB).cropped(to: extent)
+    }
+
+    /// Four-connected flood-fill Magic Wand selection on rendered canvas returning top-left normalized bounds + hull polygon.
+    public func magicWandSelection(
+        atNormalizedPoint normalizedPoint: CGPoint,
+        tolerance: Double = 0.14,
+        in document: ImageDocument,
+        project: LumaProject? = nil,
+        packageURL: URL? = nil,
+        time: Double = 0
+    ) -> (rect: Rect2D, contour: [CurvePoint])? {
+        let gridSize = 144
+        let ci = render(document: document, project: project, packageURL: packageURL, time: time)
+        let extent = ci.extent
+        guard extent.width > 0, extent.height > 0 else { return nil }
+        let scaled = ci
+            .transformed(by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY))
+            .transformed(by: CGAffineTransform(scaleX: CGFloat(gridSize) / extent.width, y: CGFloat(gridSize) / extent.height))
+        var pixels = [UInt8](repeating: 0, count: gridSize * gridSize * 4)
+        let cs = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        ciContext.render(scaled, toBitmap: &pixels, rowBytes: gridSize * 4, bounds: CGRect(x: 0, y: 0, width: gridSize, height: gridSize), format: .RGBA8, colorSpace: cs)
+
+        // normalizedPoint is bottom-left `[0, 1]`, matching bitmap rows bottom-to-top
+        let seedX = min(gridSize - 1, max(0, Int((normalizedPoint.x * CGFloat(gridSize)).rounded())))
+        let seedY = min(gridSize - 1, max(0, Int((normalizedPoint.y * CGFloat(gridSize)).rounded())))
+        let seedIdx = (seedY * gridSize + seedX) * 4
+        let sr = Int(pixels[seedIdx]), sg = Int(pixels[seedIdx + 1]), sb = Int(pixels[seedIdx + 2]), sa = Int(pixels[seedIdx + 3])
+        let maxDiff = Int(max(6.0, tolerance * 4.0 * 255.0))
+
+        var visited = [Bool](repeating: false, count: gridSize * gridSize)
+        var queue: [(Int, Int)] = [(seedX, seedY)]
+        visited[seedY * gridSize + seedX] = true
+        var qHead = 0
+
+        var minX = seedX, maxX = seedX, minY = seedY, maxY = seedY
+        var topYByCol = [Int: (minTopY: Int, maxTopY: Int)]()
+
+        while qHead < queue.count {
+            let (cx, cy) = queue[qHead]
+            qHead += 1
+            minX = min(minX, cx); maxX = max(maxX, cx)
+            minY = min(minY, cy); maxY = max(maxY, cy)
+
+            let topY = (gridSize - 1) - cy
+            if let existing = topYByCol[cx] {
+                topYByCol[cx] = (min(existing.minTopY, topY), max(existing.maxTopY, topY))
+            } else {
+                topYByCol[cx] = (topY, topY)
+            }
+
+            let neighbors = [(cx + 1, cy), (cx - 1, cy), (cx, cy + 1), (cx, cy - 1)]
+            for (nx, ny) in neighbors where nx >= 0 && nx < gridSize && ny >= 0 && ny < gridSize {
+                let linear = ny * gridSize + nx
+                if visited[linear] { continue }
+                let p = linear * 4
+                let diff = abs(Int(pixels[p]) - sr) + abs(Int(pixels[p + 1]) - sg) + abs(Int(pixels[p + 2]) - sb) + abs(Int(pixels[p + 3]) - sa)
+                if diff <= maxDiff {
+                    visited[linear] = true
+                    queue.append((nx, ny))
+                }
+            }
+        }
+
+        let normW = Double(gridSize - 1)
+        let topLeftYMin = Double(gridSize - 1 - maxY) / normW
+        let topLeftYMax = Double(gridSize - 1 - minY) / normW
+        let rect = Rect2D(
+            x: Double(minX) / normW,
+            y: topLeftYMin,
+            width: max(0.02, Double(maxX - minX + 1) / Double(gridSize)),
+            height: max(0.02, topLeftYMax - topLeftYMin + 1.0 / Double(gridSize))
+        )
+
+        var upper: [CurvePoint] = []
+        var lower: [CurvePoint] = []
+        for col in minX...maxX {
+            if let span = topYByCol[col] {
+                let nx = Double(col) / normW
+                upper.append(CurvePoint(x: nx, y: Double(span.minTopY) / normW))
+                lower.append(CurvePoint(x: nx, y: Double(span.maxTopY) / normW))
+            }
+        }
+        let contour = upper + lower.reversed()
+        return (rect, contour)
     }
 
     /// Samples the rendered pixel RGBA color at a bottom-left normalized `[0, 1]` point on the canvas (Eyedropper tool).
@@ -264,9 +397,17 @@ public final class RenderEngine: @unchecked Sendable {
         packageURL: URL? = nil,
         format: ImageExportFormat,
         quality: Double = 0.92,
+        bitDepth: ExportBitDepth = .bit8,
+        colorProfile: ExportColorProfile? = nil,
         to destinationURL: URL
     ) throws {
-        guard let cgImage = renderCGImage(document: document, project: project, packageURL: packageURL) else {
+        guard let cgImage = renderCGImage(
+            document: document,
+            project: project,
+            packageURL: packageURL,
+            bitDepth: bitDepth,
+            colorProfile: colorProfile
+        ) else {
             throw NSError(domain: "LumaRender", code: 10, userInfo: [NSLocalizedDescriptionKey: "Failed to render image"])
         }
         if format == .pdf {
@@ -349,11 +490,16 @@ public final class RenderEngine: @unchecked Sendable {
         var redGrid = Array(repeating: [Float](repeating: 0, count: numBins), count: cols)
         var greenGrid = Array(repeating: [Float](repeating: 0, count: numBins), count: cols)
         var blueGrid = Array(repeating: [Float](repeating: 0, count: numBins), count: cols)
+        let vecBins = 24
+        var vectorGrid = Array(repeating: [Float](repeating: 0, count: vecBins), count: vecBins)
 
         let scale = Float(numBins - 1) / 255.0
         for row in 0..<cols {
             for col in 0..<cols {
                 let idx = (row * cols + col) * 4
+                let rf = Float(pixels[idx]) / 255.0
+                let gf = Float(pixels[idx + 1]) / 255.0
+                let bf = Float(pixels[idx + 2]) / 255.0
                 let r = Int((Float(pixels[idx]) * scale).rounded())
                 let g = Int((Float(pixels[idx + 1]) * scale).rounded())
                 let b = Int((Float(pixels[idx + 2]) * scale).rounded())
@@ -362,6 +508,13 @@ public final class RenderEngine: @unchecked Sendable {
                 greenGrid[col][max(0, min(numBins - 1, g))] += 1
                 blueGrid[col][max(0, min(numBins - 1, b))] += 1
                 lumaGrid[col][max(0, min(numBins - 1, y))] += 1
+
+                // Rec.709 Cb (U) & Cr (V) for broadcast Vectorscope
+                let cb = -0.1146 * rf - 0.3854 * gf + 0.5000 * bf
+                let cr = 0.5000 * rf - 0.4542 * gf - 0.0458 * bf
+                let vx = max(0, min(vecBins - 1, Int(((cb + 0.5) * Float(vecBins - 1)).rounded())))
+                let vy = max(0, min(vecBins - 1, Int(((cr + 0.5) * Float(vecBins - 1)).rounded())))
+                vectorGrid[vx][vy] += 1
             }
         }
 
@@ -374,7 +527,13 @@ public final class RenderEngine: @unchecked Sendable {
                 blueGrid[col][bin] = min(1.0, blueGrid[col][bin] / norm)
             }
         }
-        return VideoScopesData(columns: cols, bins: numBins, luma: lumaGrid, red: redGrid, green: greenGrid, blue: blueGrid)
+        let vMax = max(1.0, vectorGrid.flatMap { $0 }.max() ?? 1.0)
+        for vx in 0..<vecBins {
+            for vy in 0..<vecBins {
+                vectorGrid[vx][vy] = min(1.0, vectorGrid[vx][vy] / max(2.0, vMax * 0.45))
+            }
+        }
+        return VideoScopesData(columns: cols, bins: numBins, luma: lumaGrid, red: redGrid, green: greenGrid, blue: blueGrid, vectorscope: vectorGrid)
     }
 
     /// Generates a normalized 64-bin RGB + Luminance histogram for real-time color scopes.
@@ -586,6 +745,16 @@ public final class RenderEngine: @unchecked Sendable {
         return CGRect(x: cx - scaledW * 0.5, y: cy - scaledH * 0.5, width: scaledW, height: scaledH)
     }
 
+    /// Computes collective union bounding box across multiple selected unlocked layers in bottom-left coordinates.
+    public func unionLayerBounds(for ids: Set<UUID>, in document: ImageDocument) -> CGRect? {
+        var union: CGRect?
+        for layer in document.layers where ids.contains(layer.id) && !layer.isLocked && layer.kind != .adjustment {
+            let b = layerBounds(for: layer, in: document)
+            union = union.map { $0.union(b) } ?? b
+        }
+        return union
+    }
+
     /// Top-down layer hit testing in canvas coordinates (origin bottom-left, matching CoreImage).
     public func hitTestLayer(at canvasPoint: CGPoint, in document: ImageDocument) -> UUID? {
         for layer in document.layers.reversed() where layer.isVisible && !layer.isLocked && layer.kind != .adjustment {
@@ -620,6 +789,7 @@ public final class RenderEngine: @unchecked Sendable {
 
         var startStrokeIdx = 0
         var resumeFromPointIdx = 0
+        let baseRenderedCG: CGImage? = ciContext.createCGImage(baseImage.cropped(to: canvasExtent), from: canvasExtent)
 
         if let cached = paintCache.object(forKey: cacheKey),
            cached.baseSignature == baseSig,
@@ -633,18 +803,32 @@ public final class RenderEngine: @unchecked Sendable {
                 startStrokeIdx = lastCachedIdx
                 resumeFromPointIdx = cached.lastStrokePointCount
                 paintStatsLock.withLock { _paintCacheHitCount += 1 }
-            } else if let baseCG = ciContext.createCGImage(baseImage.cropped(to: canvasExtent), from: canvasExtent) {
+            } else if let baseCG = baseRenderedCG {
                 ctx.draw(baseCG, in: CGRect(x: 0, y: 0, width: w, height: h))
             }
-        } else if let baseCG = ciContext.createCGImage(baseImage.cropped(to: canvasExtent), from: canvasExtent) {
+        } else if let baseCG = baseRenderedCG {
             ctx.draw(baseCG, in: CGRect(x: 0, y: 0, width: w, height: h))
         }
+
+        let hasHeal = strokes.contains { $0.mode == .spotHeal }
+        let healedSourceCG: CGImage? = hasHeal
+            ? ciContext.createCGImage(baseImage.clampedToExtent().applyingGaussianBlur(sigma: 14).cropped(to: canvasExtent), from: canvasExtent)
+            : nil
 
         let cs = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         for sIdx in startStrokeIdx..<strokes.count {
             let stroke = strokes[sIdx]
             let firstIdx = (sIdx == startStrokeIdx) ? resumeFromPointIdx : 0
-            drawPaintStroke(stroke, startingAtPointIndex: firstIdx, in: ctx, width: w, height: h, colorSpace: cs)
+            drawPaintStroke(
+                stroke,
+                startingAtPointIndex: firstIdx,
+                in: ctx,
+                width: w,
+                height: h,
+                colorSpace: cs,
+                cloneSourceCG: baseRenderedCG,
+                healSourceCG: healedSourceCG
+            )
         }
 
         guard let outCG = ctx.makeImage() else { return baseImage }
@@ -666,17 +850,24 @@ public final class RenderEngine: @unchecked Sendable {
         in ctx: CGContext,
         width w: Int,
         height h: Int,
-        colorSpace cs: CGColorSpace
+        colorSpace cs: CGColorSpace,
+        cloneSourceCG: CGImage? = nil,
+        healSourceCG: CGImage? = nil
     ) {
         guard !stroke.points.isEmpty, firstIdx < stroke.points.count else { return }
         ctx.saveGState()
-        ctx.setBlendMode(stroke.isEraser ? .clear : .normal)
+
+        let effectiveMode: PaintStrokeMode = stroke.isEraser ? .eraser : stroke.mode
+        switch effectiveMode {
+        case .eraser: ctx.setBlendMode(.clear)
+        case .dodge: ctx.setBlendMode(.screen)
+        case .burn: ctx.setBlendMode(.multiply)
+        case .brush, .cloneStamp, .spotHeal: ctx.setBlendMode(.normal)
+        }
 
         let c = stroke.color
-        let alpha = stroke.isEraser ? 1.0 : stroke.opacity * c.a
-        let centerColor = CGColor(red: c.r, green: c.g, blue: c.b, alpha: alpha)
-        let edgeColor = CGColor(red: c.r, green: c.g, blue: c.b, alpha: alpha * max(0.0, stroke.hardness * 0.85))
-        let radius = max(2.0, CGFloat(stroke.size) * 0.5)
+        let alpha = effectiveMode == .eraser ? 1.0 : stroke.opacity * c.a
+        let baseRadius = max(2.0, CGFloat(stroke.size) * 0.5)
 
         for idx in firstIdx..<stroke.points.count {
             let pt = stroke.points[idx]
@@ -686,19 +877,65 @@ public final class RenderEngine: @unchecked Sendable {
             let prevX = CGFloat(prev.x) * CGFloat(w)
             let prevY = CGFloat(prev.y) * CGFloat(h)
 
+            let pressureScale = CGFloat(max(0.2, min(1.6, pt.pressure)))
+            let radius = baseRadius * pressureScale
             let dist = hypot(px - prevX, py - prevY)
             let step = max(2.0, radius * 0.35)
             let steps = max(1, Int(ceil(dist / step)))
+
             for s in 0...steps {
                 let frac = steps == 0 ? 1.0 : CGFloat(s) / CGFloat(steps)
                 let ix = prevX + (px - prevX) * frac
                 let iy = prevY + (py - prevY) * frac
-                let center = CGPoint(x: ix, y: iy)
-                if stroke.hardness >= 0.92 {
-                    ctx.setFillColor(centerColor)
-                    ctx.fillEllipse(in: CGRect(x: ix - radius, y: iy - radius, width: radius * 2, height: radius * 2))
-                } else if let grad = CGGradient(colorsSpace: cs, colors: [centerColor, edgeColor, CGColor(red: c.r, green: c.g, blue: c.b, alpha: 0)] as CFArray, locations: [0.0, CGFloat(max(0.05, stroke.hardness)), 1.0]) {
-                    ctx.drawRadialGradient(grad, startCenter: center, startRadius: 0, endCenter: center, endRadius: radius, options: [])
+                let stampRect = CGRect(x: ix - radius, y: iy - radius, width: radius * 2, height: radius * 2)
+
+                switch effectiveMode {
+                case .cloneStamp:
+                    if let srcCG = cloneSourceCG {
+                        ctx.saveGState()
+                        ctx.addEllipse(in: stampRect)
+                        ctx.clip()
+                        ctx.setAlpha(CGFloat(stroke.opacity))
+                        let shiftX = CGFloat(stroke.sourceOffsetX) * CGFloat(w)
+                        let shiftY = CGFloat(stroke.sourceOffsetY) * CGFloat(h)
+                        ctx.draw(srcCG, in: CGRect(x: -shiftX, y: -shiftY, width: CGFloat(w), height: CGFloat(h)))
+                        ctx.restoreGState()
+                    }
+                case .spotHeal:
+                    if let healCG = healSourceCG {
+                        ctx.saveGState()
+                        ctx.addEllipse(in: stampRect)
+                        ctx.clip()
+                        ctx.setAlpha(CGFloat(min(1.0, stroke.opacity * 0.85)))
+                        ctx.draw(healCG, in: CGRect(x: 0, y: 0, width: CGFloat(w), height: CGFloat(h)))
+                        ctx.restoreGState()
+                    }
+                case .dodge:
+                    if let grad = CGGradient(colorsSpace: cs, colors: [
+                        CGColor(red: 1, green: 1, blue: 1, alpha: 0.16 * stroke.opacity),
+                        CGColor(red: 1, green: 1, blue: 1, alpha: 0)
+                    ] as CFArray, locations: [0, 1]) {
+                        let center = CGPoint(x: ix, y: iy)
+                        ctx.drawRadialGradient(grad, startCenter: center, startRadius: 0, endCenter: center, endRadius: radius, options: [])
+                    }
+                case .burn:
+                    if let grad = CGGradient(colorsSpace: cs, colors: [
+                        CGColor(red: 0.35, green: 0.35, blue: 0.35, alpha: 1.0),
+                        CGColor(red: 1, green: 1, blue: 1, alpha: 1.0)
+                    ] as CFArray, locations: [0, 1]) {
+                        let center = CGPoint(x: ix, y: iy)
+                        ctx.drawRadialGradient(grad, startCenter: center, startRadius: 0, endCenter: center, endRadius: radius, options: [])
+                    }
+                case .brush, .eraser:
+                    let center = CGPoint(x: ix, y: iy)
+                    let centerColor = CGColor(red: c.r, green: c.g, blue: c.b, alpha: alpha)
+                    let edgeColor = CGColor(red: c.r, green: c.g, blue: c.b, alpha: alpha * max(0.0, stroke.hardness * 0.85))
+                    if stroke.hardness >= 0.92 {
+                        ctx.setFillColor(centerColor)
+                        ctx.fillEllipse(in: stampRect)
+                    } else if let grad = CGGradient(colorsSpace: cs, colors: [centerColor, edgeColor, CGColor(red: c.r, green: c.g, blue: c.b, alpha: 0)] as CFArray, locations: [0.0, CGFloat(max(0.05, stroke.hardness)), 1.0]) {
+                        ctx.drawRadialGradient(grad, startCenter: center, startRadius: 0, endCenter: center, endRadius: radius, options: [])
+                    }
                 }
             }
         }
@@ -918,6 +1155,48 @@ public final class RenderEngine: @unchecked Sendable {
         var img = input
         let extent = input.extent
 
+        // Color Space Transform (Log-to-Rec.709 / ACES Filmic S-Curve & gamut expansion)
+        switch adj.colorSpaceTransform {
+        case .none:
+            break
+        case .appleLogToRec709:
+            let f = CIFilter.toneCurve()
+            f.inputImage = img
+            f.point0 = CGPoint(x: 0.0, y: 0.0)
+            f.point1 = CGPoint(x: 0.22, y: 0.12)
+            f.point2 = CGPoint(x: 0.48, y: 0.50)
+            f.point3 = CGPoint(x: 0.76, y: 0.88)
+            f.point4 = CGPoint(x: 1.0, y: 1.0)
+            img = (f.outputImage ?? img).applyingFilter("CIColorControls", parameters: ["inputSaturation": 1.24, "inputContrast": 1.12])
+        case .sLog3ToRec709:
+            let f = CIFilter.toneCurve()
+            f.inputImage = img
+            f.point0 = CGPoint(x: 0.0, y: 0.0)
+            f.point1 = CGPoint(x: 0.25, y: 0.14)
+            f.point2 = CGPoint(x: 0.50, y: 0.52)
+            f.point3 = CGPoint(x: 0.78, y: 0.90)
+            f.point4 = CGPoint(x: 1.0, y: 1.0)
+            img = (f.outputImage ?? img).applyingFilter("CIColorControls", parameters: ["inputSaturation": 1.32, "inputContrast": 1.16])
+        case .vLogToRec709:
+            let f = CIFilter.toneCurve()
+            f.inputImage = img
+            f.point0 = CGPoint(x: 0.0, y: 0.0)
+            f.point1 = CGPoint(x: 0.24, y: 0.15)
+            f.point2 = CGPoint(x: 0.50, y: 0.51)
+            f.point3 = CGPoint(x: 0.75, y: 0.87)
+            f.point4 = CGPoint(x: 1.0, y: 1.0)
+            img = (f.outputImage ?? img).applyingFilter("CIColorControls", parameters: ["inputSaturation": 1.28, "inputContrast": 1.14])
+        case .rec709ToACESFilmic:
+            let f = CIFilter.toneCurve()
+            f.inputImage = img
+            f.point0 = CGPoint(x: 0.0, y: 0.0)
+            f.point1 = CGPoint(x: 0.22, y: 0.16)
+            f.point2 = CGPoint(x: 0.50, y: 0.52)
+            f.point3 = CGPoint(x: 0.78, y: 0.86)
+            f.point4 = CGPoint(x: 1.0, y: 0.96)
+            img = (f.outputImage ?? img).applyingFilter("CIColorControls", parameters: ["inputSaturation": 1.10, "inputContrast": 1.08])
+        }
+
         if abs(adj.exposure) > 0.001 {
             let f = CIFilter.exposureAdjust()
             f.inputImage = img
@@ -1017,6 +1296,47 @@ public final class RenderEngine: @unchecked Sendable {
             img = LUTParser.apply(lut: lut, intensity: adj.lutIntensity, to: img)
         }
 
+        // Selective 6-Band HSL Shifts ("red", "yellow", "green", "cyan", "blue", "magenta")
+        if !adj.hslShifts.isEmpty {
+            let channelWeights: [String: (r: Double, g: Double, b: Double)] = [
+                "red": (1, 0, 0),
+                "yellow": (0.5, 0.5, 0),
+                "green": (0, 1, 0),
+                "cyan": (0, 0.5, 0.5),
+                "blue": (0, 0, 1),
+                "magenta": (0.5, 0, 0.5)
+            ]
+            var biasR = 0.0, biasG = 0.0, biasB = 0.0
+            var satBoost = 1.0
+            var hueDeg = 0.0
+            var activeCount = 0.0
+            for (band, shift) in adj.hslShifts {
+                let w = channelWeights[band] ?? (0.33, 0.33, 0.33)
+                let hasChange = abs(shift.hueShift) > 0.005 || abs(shift.saturationScale - 1.0) > 0.01 || abs(shift.lightnessOffset) > 0.005
+                guard hasChange else { continue }
+                activeCount += 1
+                hueDeg += shift.hueShift
+                satBoost += (shift.saturationScale - 1.0) * 0.5
+                biasR += w.r * (shift.lightnessOffset * 0.4 + shift.hueShift * 0.002)
+                biasG += w.g * (shift.lightnessOffset * 0.4 - abs(shift.hueShift) * 0.001)
+                biasB += w.b * (shift.lightnessOffset * 0.4 + shift.hueShift * 0.002)
+            }
+            if activeCount > 0 {
+                if abs(hueDeg) > 0.5 {
+                    let hf = CIFilter.hueAdjust()
+                    hf.inputImage = img
+                    hf.angle = Float((hueDeg / activeCount) * .pi / 180.0)
+                    img = hf.outputImage ?? img
+                }
+                img = img.applyingFilter("CIColorMatrix", parameters: [
+                    "inputBiasVector": CIVector(x: biasR, y: biasG, z: biasB, w: 0)
+                ])
+                if abs(satBoost - 1.0) > 0.01 {
+                    img = img.applyingFilter("CIColorControls", parameters: ["inputSaturation": max(0.0, min(2.0, satBoost))])
+                }
+            }
+        }
+
         return extent.isInfinite ? img : img.cropped(to: extent)
     }
 
@@ -1114,6 +1434,20 @@ public final class RenderEngine: @unchecked Sendable {
                 let bx = CGFloat(pt.x) * CGFloat(w)
                 let by = CGFloat(pt.y) * CGFloat(h)
                 ctx.fillEllipse(in: CGRect(x: bx - r, y: by - r, width: r * 2, height: r * 2))
+            }
+        case .polygon:
+            let pts = mask.polygonPoints
+            if pts.count >= 3 {
+                ctx.beginPath()
+                let first = pts[0]
+                ctx.move(to: CGPoint(x: first.x * Double(w), y: (1.0 - first.y) * Double(h)))
+                for p in pts.dropFirst() {
+                    ctx.addLine(to: CGPoint(x: p.x * Double(w), y: (1.0 - p.y) * Double(h)))
+                }
+                ctx.closePath()
+                ctx.fillPath()
+            } else {
+                ctx.fill(maskRect)
             }
         }
 

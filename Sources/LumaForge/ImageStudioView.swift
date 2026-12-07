@@ -1,4 +1,5 @@
 import LumaCore
+import LumaRender
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -45,6 +46,8 @@ struct ImageStudioView: View {
                     let docW = max(1.0, CGFloat(vm.activeImageDocument?.width ?? 1920))
                     let docH = max(1.0, CGFloat(vm.activeImageDocument?.height ?? 1080))
                     ZStack {
+                        let isAnyBrushOrLasso = vm.activeImageTool == .brush || vm.activeImageTool == .eraser || vm.activeImageTool == .maskBrush || vm.activeImageTool == .marquee || vm.activeImageTool == .lasso || vm.activeImageTool == .cloneStamp || vm.activeImageTool == .spotHeal || vm.activeImageTool == .dodge || vm.activeImageTool == .burn
+                        let isTapTool = vm.activeImageTool == .eyedropper || vm.activeImageTool == .pen || vm.activeImageTool == .magicWand
                         MetalCanvasView(
                             ciImage: vm.currentImageCI(),
                             beforeImage: vm.showBeforeAfter ? vm.ungradedImageCI() : nil,
@@ -54,9 +57,9 @@ struct ImageStudioView: View {
                             pan: vm.canvasPan,
                             renderVersion: vm.imageRenderVersion,
                             docSize: CGSize(width: docW, height: docH),
-                            isPaintMode: vm.activeImageTool == .brush || vm.activeImageTool == .eraser || vm.activeImageTool == .maskBrush || vm.activeImageTool == .marquee,
-                            isTapOnlyMode: vm.activeImageTool == .eyedropper || vm.activeImageTool == .pen,
-                            cursorMode: (vm.activeImageTool == .eyedropper ? .eyedropper : ((vm.activeImageTool == .brush || vm.activeImageTool == .eraser || vm.activeImageTool == .maskBrush || vm.activeImageTool == .marquee || vm.activeImageTool == .pen) ? .crosshair : .arrow)),
+                            isPaintMode: isAnyBrushOrLasso,
+                            isTapOnlyMode: isTapTool,
+                            cursorMode: (vm.activeImageTool == .eyedropper ? .eyedropper : ((isAnyBrushOrLasso || isTapTool) ? .crosshair : .arrow)),
                             onZoomDelta: { delta in
                                 vm.canvasZoom = max(0.2, min(4.0, vm.canvasZoom + delta))
                             },
@@ -68,6 +71,8 @@ struct ImageStudioView: View {
                                     vm.sampleCanvasColor(atNormalizedPoint: pt)
                                 } else if vm.activeImageTool == .pen {
                                     vm.addPenAnchorPoint(normalizedPoint: pt)
+                                } else if vm.activeImageTool == .magicWand {
+                                    vm.applyMagicWandSelection(normalizedPoint: pt)
                                 } else {
                                     vm.editingTextInline = false
                                     vm.hitTestAndSelectLayer(normalizedPoint: pt)
@@ -79,11 +84,11 @@ struct ImageStudioView: View {
                                     vm.editingTextInline = true
                                 }
                             },
-                            onPaintBegin: { pt in
-                                vm.beginPaintStroke(normalizedPoint: pt)
+                            onPaintBegin: { pt, pressure, opt in
+                                vm.beginPaintStroke(normalizedPoint: pt, pressure: pressure, optionDown: opt)
                             },
-                            onPaintMove: { pt in
-                                vm.appendPaintPoint(normalizedPoint: pt)
+                            onPaintMove: { pt, pressure in
+                                vm.appendPaintPoint(normalizedPoint: pt, pressure: pressure)
                             },
                             onPaintEnd: {
                                 vm.endPaintStroke()
@@ -109,29 +114,74 @@ struct ImageStudioView: View {
                                 .allowsHitTesting(false)
                         }
 
-                        // Marquee Marching-Ants Selection Overlay
+                        // Marquee / Lasso / Magic Wand Marching-Ants Selection Overlay
                         if let sel = vm.activeSelectionRect, !vm.showBeforeAfter {
                             let ptScale = min(geo.size.width / docW, geo.size.height / docH) * 0.90 * vm.canvasZoom
                             let ptDrawW = docW * ptScale
                             let ptDrawH = docH * ptScale
                             let ptDx = (geo.size.width - ptDrawW) * 0.5 + vm.canvasPan.width
                             let ptTopY = (geo.size.height - ptDrawH) * 0.5 + vm.canvasPan.height
-                            let sRect = CGRect(
-                                x: ptDx + CGFloat(sel.x) * ptDrawW,
-                                y: ptTopY + CGFloat(sel.y) * ptDrawH,
-                                width: CGFloat(sel.width) * ptDrawW,
-                                height: CGFloat(sel.height) * ptDrawH
-                            )
-                            Rectangle()
-                                .stroke(Color.black, lineWidth: 1.5)
-                                .overlay(Rectangle().stroke(Color.white, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
-                                .frame(width: sRect.width, height: sRect.height)
-                                .position(x: sRect.midX, y: sRect.midY)
+                            if vm.activeSelectionPolygon.count >= 3 {
+                                Path { p in
+                                    let first = vm.activeSelectionPolygon[0]
+                                    p.move(to: CGPoint(x: ptDx + first.x * ptDrawW, y: ptTopY + first.y * ptDrawH))
+                                    for pt in vm.activeSelectionPolygon.dropFirst() {
+                                        p.addLine(to: CGPoint(x: ptDx + pt.x * ptDrawW, y: ptTopY + pt.y * ptDrawH))
+                                    }
+                                    p.closeSubpath()
+                                }
+                                .stroke(Color.cyan, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+                                .allowsHitTesting(false)
+                            } else {
+                                let sRect = CGRect(
+                                    x: ptDx + CGFloat(sel.x) * ptDrawW,
+                                    y: ptTopY + CGFloat(sel.y) * ptDrawH,
+                                    width: CGFloat(sel.width) * ptDrawW,
+                                    height: CGFloat(sel.height) * ptDrawH
+                                )
+                                Rectangle()
+                                    .stroke(Color.black, lineWidth: 1.5)
+                                    .overlay(Rectangle().stroke(Color.white, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
+                                    .frame(width: sRect.width, height: sRect.height)
+                                    .position(x: sRect.midX, y: sRect.midY)
+                                    .allowsHitTesting(false)
+                            }
+                        }
+
+                        // Live Freehand Lasso Trail
+                        if vm.activeImageTool == .lasso && vm.activeLassoPoints.count >= 2 {
+                            let ptScale = min(geo.size.width / docW, geo.size.height / docH) * 0.90 * vm.canvasZoom
+                            let ptDrawW = docW * ptScale
+                            let ptDrawH = docH * ptScale
+                            let ptDx = (geo.size.width - ptDrawW) * 0.5 + vm.canvasPan.width
+                            let ptTopY = (geo.size.height - ptDrawH) * 0.5 + vm.canvasPan.height
+                            Path { p in
+                                let first = vm.activeLassoPoints[0]
+                                p.move(to: CGPoint(x: ptDx + first.x * ptDrawW, y: ptTopY + first.y * ptDrawH))
+                                for pt in vm.activeLassoPoints.dropFirst() {
+                                    p.addLine(to: CGPoint(x: ptDx + pt.x * ptDrawW, y: ptTopY + pt.y * ptDrawH))
+                                }
+                            }
+                            .stroke(Color.cyan, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                            .allowsHitTesting(false)
+                        }
+
+                        // Clone Stamp Anchor Crosshair
+                        if vm.activeImageTool == .cloneStamp, let src = vm.cloneSourcePoint {
+                            let ptScale = min(geo.size.width / docW, geo.size.height / docH) * 0.90 * vm.canvasZoom
+                            let ptDrawW = docW * ptScale
+                            let ptDrawH = docH * ptScale
+                            let ptDx = (geo.size.width - ptDrawW) * 0.5 + vm.canvasPan.width
+                            let ptTopY = (geo.size.height - ptDrawH) * 0.5 + vm.canvasPan.height
+                            Image(systemName: "plus.circle")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(.yellow)
+                                .position(x: ptDx + src.x * ptDrawW, y: ptTopY + (1.0 - src.y) * ptDrawH)
                                 .allowsHitTesting(false)
                         }
 
-                        // Pen Path Anchor Overlay
-                        if vm.activeImageTool == .pen,
+                        // Direct Select (A) & Pen (P) Interactive Bézier Anchor & Control Handle Overlay
+                        if (vm.activeImageTool == .pen || vm.activeImageTool == .directSelect),
                            let pts = vm.selectedLayer?.shapeSpec?.pathPoints,
                            !pts.isEmpty {
                             let ptScale = min(geo.size.width / docW, geo.size.height / docH) * 0.90 * vm.canvasZoom
@@ -139,16 +189,29 @@ struct ImageStudioView: View {
                             let ptDrawH = docH * ptScale
                             let ptDx = (geo.size.width - ptDrawW) * 0.5 + vm.canvasPan.width
                             let ptTopY = (geo.size.height - ptDrawH) * 0.5 + vm.canvasPan.height
-                            ForEach(Array(pts.enumerated()), id: \.offset) { _, pt in
-                                Circle()
-                                    .fill(Color.white)
-                                    .overlay(Circle().stroke(Color.accentColor, lineWidth: 1.8))
-                                    .frame(width: 8, height: 8)
-                                    .position(
-                                        x: ptDx + CGFloat(pt.anchorX) * ptDrawW,
-                                        y: ptTopY + CGFloat(1.0 - pt.anchorY) * ptDrawH
-                                    )
-                                    .allowsHitTesting(false)
+                            let cRect = CGRect(x: ptDx, y: ptTopY, width: ptDrawW, height: ptDrawH)
+
+                            if vm.activeImageTool == .directSelect {
+                                DirectSelectBezierOverlay(
+                                    canvasRect: cRect,
+                                    points: pts,
+                                    onDragBegin: { vm.beginInteractiveEdit(actionKey: "tool.directSelect") },
+                                    onMoveAnchor: { idx, normPt in vm.movePenAnchorPoint(index: idx, to: normPt) },
+                                    onMoveHandle: { idx, isOut, normPt in vm.movePenHandle(index: idx, isOut: isOut, to: normPt) },
+                                    onDragEnd: { vm.commitInteractiveEdit() }
+                                )
+                            } else {
+                                ForEach(Array(pts.enumerated()), id: \.offset) { _, pt in
+                                    Circle()
+                                        .fill(Color.white)
+                                        .overlay(Circle().stroke(Color.accentColor, lineWidth: 1.8))
+                                        .frame(width: 8, height: 8)
+                                        .position(
+                                            x: ptDx + CGFloat(pt.anchorX) * ptDrawW,
+                                            y: ptTopY + CGFloat(1.0 - pt.anchorY) * ptDrawH
+                                        )
+                                        .allowsHitTesting(false)
+                                }
                             }
                         }
 
@@ -165,10 +228,10 @@ struct ImageStudioView: View {
                             )
                         }
 
-                        // Interactive Selection Bounding Box & Transform Handles
+                        // Interactive Selection Bounding Box & Transform Handles (supports multi-select union bounds)
                         if vm.activeImageTool == .select,
                            !vm.showBeforeAfter,
-                           let normBounds = vm.selectedLayerNormalizedBounds() {
+                           let normBounds = vm.selectedUnionNormalizedBounds() {
                             let ptScale = min(geo.size.width / docW, geo.size.height / docH) * 0.90 * vm.canvasZoom
                             let ptDrawW = docW * ptScale
                             let ptDrawH = docH * ptScale
@@ -189,10 +252,10 @@ struct ImageStudioView: View {
                                     }
                                 },
                                 onScaleDelta: { deltaScale in
-                                    vm.scaleSelectedLayer(deltaScale: deltaScale)
+                                    vm.scaleSelectedLayersBatch(deltaScale: deltaScale)
                                 },
                                 onRotateDelta: { deltaDeg in
-                                    vm.rotateSelectedLayer(deltaDegrees: deltaDeg)
+                                    vm.rotateSelectedLayersBatch(deltaDegrees: deltaDeg)
                                 },
                                 onEnd: {
                                     isHandleEditing = false
@@ -326,7 +389,12 @@ struct ImageStudioView: View {
             }
             .frame(minWidth: 340)
 
-            // Right: Progressive Disclosure Inspector
+            // Right: Optional Visual History Panel + Progressive Disclosure Inspector
+            if vm.showHistoryPanel {
+                HistoryPanelView(vm: vm)
+                Divider()
+            }
+
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     if let layer = vm.selectedLayer {
@@ -347,10 +415,17 @@ struct ImageStudioView: View {
         VStack(alignment: .leading, spacing: 8) {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 5), spacing: 5) {
                 StudioIconButton(systemImage: "cursorarrow", size: 28, isActive: vm.activeImageTool == .select, helpText: "V") { vm.activeImageTool = .select }
+                StudioIconButton(systemImage: "cursorarrow.click.2", size: 28, isActive: vm.activeImageTool == .directSelect, helpText: "\(vm.l10n.t("tool.directSelect")) (A)") { vm.activeImageTool = .directSelect }
                 StudioIconButton(systemImage: "rectangle.dashed", size: 28, isActive: vm.activeImageTool == .marquee, helpText: "\(vm.l10n.t("tool.marquee")) (M)") { vm.activeImageTool = .marquee }
+                StudioIconButton(systemImage: "lasso", size: 28, isActive: vm.activeImageTool == .lasso, helpText: "\(vm.l10n.t("tool.lasso")) (L)") { vm.activeImageTool = .lasso }
+                StudioIconButton(systemImage: "wand.and.stars", size: 28, isActive: vm.activeImageTool == .magicWand, helpText: "\(vm.l10n.t("tool.magicWand")) (W)") { vm.activeImageTool = .magicWand }
                 StudioIconButton(systemImage: "pencil.tip", size: 28, isActive: vm.activeImageTool == .pen, helpText: "\(vm.l10n.t("tool.pen")) (P)") { vm.activeImageTool = .pen }
                 StudioIconButton(systemImage: "paintbrush.pointed", size: 28, isActive: vm.activeImageTool == .brush, helpText: "\(vm.l10n.t("tool.brush")) (B)") { vm.activeImageTool = .brush }
+                StudioIconButton(systemImage: "seal", size: 28, isActive: vm.activeImageTool == .cloneStamp, helpText: "\(vm.l10n.t("tool.cloneStamp")) (S)") { vm.activeImageTool = .cloneStamp }
+                StudioIconButton(systemImage: "bandage", size: 28, isActive: vm.activeImageTool == .spotHeal, helpText: "\(vm.l10n.t("tool.spotHeal")) (J)") { vm.activeImageTool = .spotHeal }
                 StudioIconButton(systemImage: "eraser", size: 28, isActive: vm.activeImageTool == .eraser, helpText: "\(vm.l10n.t("tool.eraser")) (E)") { vm.activeImageTool = .eraser }
+                StudioIconButton(systemImage: "sun.max", size: 28, isActive: vm.activeImageTool == .dodge, helpText: vm.l10n.t("tool.dodge")) { vm.activeImageTool = .dodge }
+                StudioIconButton(systemImage: "moon.fill", size: 28, isActive: vm.activeImageTool == .burn, helpText: vm.l10n.t("tool.burn")) { vm.activeImageTool = .burn }
                 StudioIconButton(systemImage: "eyedropper", size: 28, isActive: vm.activeImageTool == .eyedropper, helpText: "\(vm.l10n.t("tool.eyedropper")) (I)") { vm.activeImageTool = .eyedropper }
                 StudioIconButton(systemImage: "crop", size: 28, isActive: vm.activeImageTool == .crop, helpText: "\(vm.l10n.t("tool.crop")) (C)") {
                     vm.cropRect = Rect2D(x: 0.1, y: 0.1, width: 0.8, height: 0.8)
@@ -406,6 +481,7 @@ struct ImageStudioView: View {
                     }
                     Divider()
                     Button(vm.l10n.t("action.flattenVisible")) { vm.flattenVisibleLayers() }
+                    Button(vm.l10n.t("action.importPSD")) { vm.importPSDPanel() }
                     Button(vm.l10n.t("action.import3D")) { vm.import3DModelPanel() }
                 } label: {
                     Image(systemName: "ellipsis.circle")
@@ -633,6 +709,21 @@ struct ImageStudioView: View {
                 Button(vm.l10n.t("selection.clear")) { vm.activeSelectionRect = nil }.controlSize(.small)
             }
             Spacer()
+            StudioIconButton(
+                systemImage: "printer",
+                size: 24,
+                isActive: vm.showCMYKSoftProof,
+                activeColor: .orange,
+                helpText: vm.l10n.t("view.cmykProof")
+            ) { vm.showCMYKSoftProof.toggle() }
+
+            StudioIconButton(
+                systemImage: "clock.arrow.circlepath",
+                size: 24,
+                isActive: vm.showHistoryPanel,
+                helpText: vm.l10n.t("history.title")
+            ) { vm.showHistoryPanel.toggle() }
+
             StudioIconButton(
                 systemImage: "ruler",
                 size: 24,
@@ -889,7 +980,7 @@ struct ImageStudioView: View {
                 Divider().frame(height: 16)
 
                 switch vm.activeImageTool {
-                case .select, .text, .shape, .model3D:
+                case .select, .directSelect, .text, .shape, .model3D:
                     Button { vm.groupSelectedLayers() } label: {
                         Label(vm.l10n.t("action.groupLayers"), systemImage: "folder")
                             .font(.system(size: 10.5))
@@ -904,6 +995,16 @@ struct ImageStudioView: View {
                         }
                         .controlSize(.mini)
                         .help("⇧⌘G")
+                    }
+
+                    if vm.selectedLayerIDs.count >= 2 {
+                        Divider().frame(height: 16)
+                        ForEach(VectorBooleanOp.allCases) { op in
+                            Button(vm.l10n.t(op.localizationKey)) {
+                                vm.applyVectorBoolean(op)
+                            }
+                            .controlSize(.mini)
+                        }
                     }
 
                     Divider().frame(height: 16)
@@ -927,7 +1028,7 @@ struct ImageStudioView: View {
                             .controlSize(.mini)
                     }
 
-                case .brush, .eraser, .maskBrush:
+                case .brush, .eraser, .maskBrush, .cloneStamp, .spotHeal, .dodge, .burn:
                     Text(vm.l10n.t("brush.size")).font(.system(size: 10.5)).foregroundStyle(.secondary)
                     Slider(value: $vm.brushSize, in: 4...160).frame(width: 82).controlSize(.mini)
                     Text("\(Int(vm.brushSize))px").font(.system(size: 10, design: .monospaced)).frame(width: 34)
@@ -940,16 +1041,29 @@ struct ImageStudioView: View {
                         ))
                         .labelsHidden()
                         .controlSize(.mini)
+                    } else if vm.activeImageTool == .cloneStamp {
+                        Text("⌥+Click")
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(.yellow)
                     }
 
-                case .marquee:
+                case .magicWand:
+                    Text(vm.l10n.t("wand.tolerance")).font(.system(size: 10.5)).foregroundStyle(.secondary)
+                    Slider(value: $vm.magicWandTolerance, in: 0.02...0.5).frame(width: 82).controlSize(.mini)
+                    Text("\(Int(vm.magicWandTolerance * 100))%").font(.system(size: 10, design: .monospaced))
+                    if vm.activeSelectionRect != nil {
+                        Button(vm.l10n.t("selection.mask")) { vm.applyMaskFromSelection(inverted: false) }.controlSize(.mini)
+                        Button(vm.l10n.t("selection.clear")) { vm.activeSelectionRect = nil; vm.activeSelectionPolygon = [] }.controlSize(.mini)
+                    }
+
+                case .marquee, .lasso:
                     if vm.activeSelectionRect != nil {
                         Button(vm.l10n.t("selection.mask")) { vm.applyMaskFromSelection(inverted: false) }.controlSize(.mini)
                         Button(vm.l10n.t("selection.invertMask")) { vm.applyMaskFromSelection(inverted: true) }.controlSize(.mini)
                         Button(vm.l10n.t("selection.crop")) { vm.cropToSelection() }.controlSize(.mini)
-                        Button(vm.l10n.t("selection.clear")) { vm.activeSelectionRect = nil }.controlSize(.mini)
+                        Button(vm.l10n.t("selection.clear")) { vm.activeSelectionRect = nil; vm.activeSelectionPolygon = [] }.controlSize(.mini)
                     } else {
-                        Text(vm.l10n.t("tool.marquee")).font(.system(size: 10.5)).foregroundStyle(.secondary)
+                        Text(vm.l10n.t(vm.activeImageTool == .lasso ? "tool.lasso" : "tool.marquee")).font(.system(size: 10.5)).foregroundStyle(.secondary)
                     }
 
                 case .pen:
@@ -992,10 +1106,17 @@ struct ImageStudioView: View {
     private var contextToolLabel: String {
         switch vm.activeImageTool {
         case .select: return vm.selectedLayer?.name ?? vm.l10n.t("studio.contextBar")
+        case .directSelect: return vm.l10n.t("tool.directSelect")
         case .marquee: return vm.l10n.t("tool.marquee")
+        case .lasso: return vm.l10n.t("tool.lasso")
+        case .magicWand: return vm.l10n.t("tool.magicWand")
         case .pen: return vm.l10n.t("tool.pen")
         case .brush: return vm.l10n.t("tool.brush")
+        case .cloneStamp: return vm.l10n.t("tool.cloneStamp")
+        case .spotHeal: return vm.l10n.t("tool.spotHeal")
         case .eraser: return vm.l10n.t("tool.eraser")
+        case .dodge: return vm.l10n.t("tool.dodge")
+        case .burn: return vm.l10n.t("tool.burn")
         case .eyedropper: return vm.l10n.t("tool.eyedropper")
         case .crop: return vm.l10n.t("tool.crop")
         case .maskBrush: return vm.l10n.t("tool.maskBrush")
@@ -1008,16 +1129,109 @@ struct ImageStudioView: View {
     private var contextToolIcon: String {
         switch vm.activeImageTool {
         case .select: return "cursorarrow"
+        case .directSelect: return "cursorarrow.click.2"
         case .marquee: return "rectangle.dashed"
+        case .lasso: return "lasso"
+        case .magicWand: return "wand.and.stars"
         case .pen: return "pencil.tip"
         case .brush: return "paintbrush.pointed"
+        case .cloneStamp: return "seal"
+        case .spotHeal: return "bandage"
         case .eraser: return "eraser"
+        case .dodge: return "sun.max"
+        case .burn: return "moon.fill"
         case .eyedropper: return "eyedropper"
         case .crop: return "crop"
         case .maskBrush: return "circle.lefthalf.filled"
         case .text: return "textformat"
         case .shape: return "square.on.circle"
         case .model3D: return "cube.transparent"
+        }
+    }
+}
+
+private struct DirectSelectBezierOverlay: View {
+    let canvasRect: CGRect
+    let points: [VectorPathPoint]
+    let onDragBegin: () -> Void
+    let onMoveAnchor: (Int, CGPoint) -> Void
+    let onMoveHandle: (Int, Bool, CGPoint) -> Void
+    let onDragEnd: () -> Void
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Path { p in
+                for pt in points {
+                    let ax = canvasRect.minX + CGFloat(pt.anchorX) * canvasRect.width
+                    let ay = canvasRect.minY + CGFloat(1.0 - pt.anchorY) * canvasRect.height
+                    let ix = canvasRect.minX + CGFloat(pt.inX) * canvasRect.width
+                    let iy = canvasRect.minY + CGFloat(1.0 - pt.inY) * canvasRect.height
+                    let ox = canvasRect.minX + CGFloat(pt.outX) * canvasRect.width
+                    let oy = canvasRect.minY + CGFloat(1.0 - pt.outY) * canvasRect.height
+                    p.move(to: CGPoint(x: ix, y: iy)); p.addLine(to: CGPoint(x: ax, y: ay))
+                    p.move(to: CGPoint(x: ax, y: ay)); p.addLine(to: CGPoint(x: ox, y: oy))
+                }
+            }
+            .stroke(Color.cyan.opacity(0.65), lineWidth: 1)
+            .allowsHitTesting(false)
+
+            ForEach(Array(points.enumerated()), id: \.offset) { idx, pt in
+                let ax = canvasRect.minX + CGFloat(pt.anchorX) * canvasRect.width
+                let ay = canvasRect.minY + CGFloat(1.0 - pt.anchorY) * canvasRect.height
+                let ix = canvasRect.minX + CGFloat(pt.inX) * canvasRect.width
+                let iy = canvasRect.minY + CGFloat(1.0 - pt.inY) * canvasRect.height
+                let ox = canvasRect.minX + CGFloat(pt.outX) * canvasRect.width
+                let oy = canvasRect.minY + CGFloat(1.0 - pt.outY) * canvasRect.height
+
+                // In handle
+                Circle()
+                    .fill(Color.cyan)
+                    .frame(width: 7, height: 7)
+                    .position(x: ix, y: iy)
+                    .gesture(
+                        DragGesture(coordinateSpace: .global)
+                            .onChanged { val in
+                                onDragBegin()
+                                let nx = Double((val.location.x - canvasRect.minX) / max(1, canvasRect.width))
+                                let ny = 1.0 - Double((val.location.y - canvasRect.minY) / max(1, canvasRect.height))
+                                onMoveHandle(idx, false, CGPoint(x: nx, y: ny))
+                            }
+                            .onEnded { _ in onDragEnd() }
+                    )
+
+                // Out handle
+                Circle()
+                    .fill(Color.orange)
+                    .frame(width: 7, height: 7)
+                    .position(x: ox, y: oy)
+                    .gesture(
+                        DragGesture(coordinateSpace: .global)
+                            .onChanged { val in
+                                onDragBegin()
+                                let nx = Double((val.location.x - canvasRect.minX) / max(1, canvasRect.width))
+                                let ny = 1.0 - Double((val.location.y - canvasRect.minY) / max(1, canvasRect.height))
+                                onMoveHandle(idx, true, CGPoint(x: nx, y: ny))
+                            }
+                            .onEnded { _ in onDragEnd() }
+                    )
+
+                // Anchor point
+                Rectangle()
+                    .fill(Color.white)
+                    .overlay(Rectangle().stroke(Color.accentColor, lineWidth: 1.8))
+                    .frame(width: 9, height: 9)
+                    .position(x: ax, y: ay)
+                    .gesture(
+                        DragGesture(coordinateSpace: .global)
+                            .onChanged { val in
+                                onDragBegin()
+                                let nx = Double((val.location.x - canvasRect.minX) / max(1, canvasRect.width))
+                                let ny = 1.0 - Double((val.location.y - canvasRect.minY) / max(1, canvasRect.height))
+                                onMoveAnchor(idx, CGPoint(x: nx, y: ny))
+                            }
+                            .onEnded { _ in onDragEnd() }
+                    )
+            }
         }
     }
 }

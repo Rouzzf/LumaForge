@@ -46,6 +46,7 @@ struct LumaForgeMainApp: App {
                     .keyboardShortcut("n", modifiers: [.command, .shift])
                 Button(vm.l10n.t("menu.openProject")) { vm.openProjectPanel() }
                     .keyboardShortcut("o", modifiers: .command)
+                Button(vm.l10n.t("action.importPSD")) { vm.importPSDPanel() }
                 Divider()
                 Button(vm.l10n.t("menu.save")) { vm.saveProject() }
                     .keyboardShortcut("s", modifiers: .command)
@@ -73,6 +74,8 @@ struct LumaForgeMainApp: App {
                 Divider()
                 Button(vm.l10n.t("view.rulers")) { vm.showRulers.toggle() }
                     .keyboardShortcut("r", modifiers: .command)
+                Button(vm.l10n.t("history.title")) { vm.showHistoryPanel.toggle() }
+                Button(vm.l10n.t("view.cmykProof")) { vm.showCMYKSoftProof.toggle() }
             }
 
             CommandMenu("Studio") {

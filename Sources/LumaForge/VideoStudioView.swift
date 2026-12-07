@@ -203,6 +203,30 @@ struct VideoStudioView: View {
 
                 Spacer(minLength: 8)
 
+                if vm.isVideoPlaying || abs(vm.videoPlaybackRate - 1.0) > 0.1 {
+                    Text(String(format: "%.1fx", vm.videoPlaybackRate))
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Color.orange.opacity(0.24)))
+                }
+
+                Button("I") { vm.markVideoInPoint() }
+                    .controlSize(.mini)
+                    .help("\(vm.l10n.t("video.markIn")) (I)")
+                Button("O") { vm.markVideoOutPoint() }
+                    .controlSize(.mini)
+                    .help("\(vm.l10n.t("video.markOut")) (O)")
+                if vm.activeVideoDocument?.inPoint != nil, vm.activeVideoDocument?.outPoint != nil {
+                    Button {
+                        vm.extractVideoInOutRange()
+                    } label: {
+                        Image(systemName: "scissors.badge.ellipsis")
+                    }
+                    .controlSize(.mini)
+                    .help(vm.l10n.t("video.extractRange"))
+                }
+
                 StudioIconButton(
                     systemImage: "magnet",
                     size: 24,
@@ -238,6 +262,13 @@ struct VideoStudioView: View {
                                 Rectangle()
                                     .fill(Color.primary.opacity(0.06))
                                     .frame(width: totalWidth, height: 24)
+                                if let inT = doc.inPoint {
+                                    let outT = max(inT + 0.1, doc.outPoint ?? doc.durationSeconds)
+                                    Rectangle()
+                                        .fill(Color.accentColor.opacity(0.28))
+                                        .frame(width: CGFloat(outT - inT) * CGFloat(vm.timelineZoom), height: 24)
+                                        .offset(x: CGFloat(inT) * CGFloat(vm.timelineZoom))
+                                }
                                 ForEach(0...Int(ceil(doc.durationSeconds + 2)), id: \.self) { sec in
                                     Text("\(sec)s")
                                         .font(.system(size: 9, design: .monospaced))
@@ -322,7 +353,11 @@ struct VideoStudioView: View {
                                             zoom: vm.timelineZoom,
                                             tint: colorForClip(clip.sourceKind),
                                             thumbnails: vm.clipThumbnails[clip.id] ?? [],
-                                            onAppearLoadThumbnails: { vm.refreshClipThumbnails(for: clip) },
+                                            waveformPeaks: vm.videoClipWaveforms[clip.id] ?? [],
+                                            onAppearLoadThumbnails: {
+                                                vm.refreshClipThumbnails(for: clip)
+                                                vm.refreshVideoClipWaveform(for: clip)
+                                            },
                                             onSelect: {
                                                 if NSEvent.modifierFlags.contains(.command) {
                                                     if vm.selectedVideoClipIDs.contains(clip.id) {
@@ -506,8 +541,22 @@ struct VideoStudioView: View {
                 .labelsHidden()
                 .controlSize(.small)
             }
-            EasingCurvePreview(curve: activeEasing)
-                .frame(height: 54)
+            InteractiveBezierGraphEditor(
+                curve: activeEasing,
+                onBegin: { vm.beginInteractiveEdit(actionKey: "keyframe.curve") },
+                onChangeHandles: { cp1x, cp1y, cp2x, cp2y in
+                    vm.updateSelectedClipBezierHandles(
+                        property: selectedKeyframeProperty,
+                        cp1x: cp1x,
+                        cp1y: cp1y,
+                        cp2x: cp2x,
+                        cp2y: cp2y,
+                        commit: false
+                    )
+                },
+                onEnd: { vm.commitInteractiveEdit() }
+            )
+            .frame(height: 82)
         }
 
         ColorGradingSection(
@@ -630,6 +679,7 @@ private struct InteractiveTimelineClipView: View {
     let zoom: Double
     let tint: Color
     let thumbnails: [CGImage]
+    let waveformPeaks: [Float]
     let onAppearLoadThumbnails: () -> Void
     let onSelect: () -> Void
     let onDragStart: () -> Void
@@ -678,6 +728,20 @@ private struct InteractiveTimelineClipView: View {
                         p.addLine(to: CGPoint(x: size.width, y: size.height))
                         p.closeSubpath()
                         ctx.fill(p, with: .color(.black.opacity(0.45)))
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .allowsHitTesting(false)
+            }
+
+            if !waveformPeaks.isEmpty {
+                Canvas { ctx, size in
+                    let midY = size.height * 0.78
+                    let step = size.width / CGFloat(max(1, waveformPeaks.count - 1))
+                    for (idx, amp) in waveformPeaks.enumerated() {
+                        let x = CGFloat(idx) * step
+                        let h = max(1, CGFloat(amp) * size.height * 0.38)
+                        ctx.fill(Path(CGRect(x: x, y: midY - h, width: max(1, step * 0.72), height: h * 2)), with: .color(.white.opacity(0.45)))
                     }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 6))
@@ -883,38 +947,77 @@ private struct DraggableKeyframeDiamond: View {
     }
 }
 
-private struct EasingCurvePreview: View {
+private struct InteractiveBezierGraphEditor: View {
     let curve: EasingCurve
+    let onBegin: () -> Void
+    let onChangeHandles: (Double, Double, Double, Double) -> Void
+    let onEnd: () -> Void
+
+    @State private var isDragging = false
 
     var body: some View {
-        Canvas { ctx, size in
-            let insetX: CGFloat = 6
-            let insetY: CGFloat = 6
-            let w = max(1, size.width - insetX * 2)
-            let h = max(1, size.height - insetY * 2)
+        GeometryReader { geo in
+            let insetX: CGFloat = 8
+            let insetY: CGFloat = 8
+            let w = max(1, geo.size.width - insetX * 2)
+            let h = max(1, geo.size.height - insetY * 2)
+            let p0 = CGPoint(x: insetX, y: insetY + h)
+            let p3 = CGPoint(x: insetX + w, y: insetY)
+            let c1 = CGPoint(x: insetX + CGFloat(curve.cp1x) * w, y: insetY + (1.0 - CGFloat(curve.cp1y)) * h)
+            let c2 = CGPoint(x: insetX + CGFloat(curve.cp2x) * w, y: insetY + (1.0 - CGFloat(curve.cp2y)) * h)
 
-            ctx.stroke(
-                Path(CGRect(x: insetX, y: insetY, width: w, height: h)),
-                with: .color(.secondary.opacity(0.25)),
-                lineWidth: 1
-            )
+            ZStack(alignment: .topLeading) {
+                Canvas { ctx, size in
+                    ctx.stroke(Path(CGRect(x: insetX, y: insetY, width: w, height: h)), with: .color(.secondary.opacity(0.25)), lineWidth: 1)
 
-            var path = Path()
-            let steps = 32
-            for s in 0...steps {
-                let p = Double(s) / Double(steps)
-                let yVal = max(-0.15, min(1.15, curve.evaluate(progress: p)))
-                let pt = CGPoint(
-                    x: insetX + CGFloat(p) * w,
-                    y: insetY + (1.0 - CGFloat(yVal)) * h
-                )
-                if s == 0 {
-                    path.move(to: pt)
-                } else {
-                    path.addLine(to: pt)
+                    var guides = Path()
+                    guides.move(to: p0); guides.addLine(to: c1)
+                    guides.move(to: p3); guides.addLine(to: c2)
+                    ctx.stroke(guides, with: .color(.cyan.opacity(0.65)), style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
+
+                    var path = Path()
+                    let steps = 32
+                    for s in 0...steps {
+                        let p = Double(s) / Double(steps)
+                        let yVal = max(-0.2, min(1.2, curve.evaluate(progress: p)))
+                        let pt = CGPoint(x: insetX + CGFloat(p) * w, y: insetY + (1.0 - CGFloat(yVal)) * h)
+                        if s == 0 { path.move(to: pt) } else { path.addLine(to: pt) }
+                    }
+                    ctx.stroke(path, with: .color(.purple), lineWidth: 2)
                 }
+
+                // Handle 1
+                Circle()
+                    .fill(Color.cyan)
+                    .frame(width: 9, height: 9)
+                    .position(c1)
+                    .gesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { val in
+                                if !isDragging { isDragging = true; onBegin() }
+                                let nx = max(0, min(1, Double((val.location.x - insetX) / w)))
+                                let ny = max(-0.2, min(1.2, 1.0 - Double((val.location.y - insetY) / h)))
+                                onChangeHandles(nx, ny, curve.cp2x, curve.cp2y)
+                            }
+                            .onEnded { _ in isDragging = false; onEnd() }
+                    )
+
+                // Handle 2
+                Circle()
+                    .fill(Color.orange)
+                    .frame(width: 9, height: 9)
+                    .position(c2)
+                    .gesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { val in
+                                if !isDragging { isDragging = true; onBegin() }
+                                let nx = max(0, min(1, Double((val.location.x - insetX) / w)))
+                                let ny = max(-0.2, min(1.2, 1.0 - Double((val.location.y - insetY) / h)))
+                                onChangeHandles(curve.cp1x, curve.cp1y, nx, ny)
+                            }
+                            .onEnded { _ in isDragging = false; onEnd() }
+                    )
             }
-            ctx.stroke(path, with: .color(.purple), lineWidth: 2)
         }
         .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.05)))
     }

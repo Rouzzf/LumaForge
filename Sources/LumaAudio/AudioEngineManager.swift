@@ -40,7 +40,12 @@ public enum AudioOfflineMixer {
         let anySolo = document.tracks.contains { $0.isSolo }
         let store = ProjectPackageStore()
 
-        for track in document.tracks {
+        // Pass 1: Render audio & MIDI tracks into per-track buffers + accumulate Bus sends & Sidechain keys
+        var renderedBuffers: [(track: AudioTrack, left: [Float], right: [Float])] = []
+        var busInputs: [UUID: (left: [Float], right: [Float])] = [:]
+        var sidechainKeys: [UUID: [Float]] = [:]
+
+        for track in document.tracks where track.kind != .bus {
             if track.isMuted { continue }
             if anySolo && !track.isSolo { continue }
 
@@ -92,10 +97,55 @@ public enum AudioOfflineMixer {
             }
 
             AudioDSPProcessor.process(effects: track.effects, left: &trackL, right: &trackR, sampleRate: sampleRate)
+
+            // Store mono sidechain reference buffer if any track keys from this track
+            var keyMono = [Float](repeating: 0, count: totalFrames)
+            for i in 0..<totalFrames {
+                keyMono[i] = 0.5 * (trackL[i] + trackR[i])
+            }
+            sidechainKeys[track.id] = keyMono
+
+            // Route aux send into target Bus
+            if let busID = track.sendBusID, track.sendLevel > 0.005 {
+                let sLvl = Float(max(0, min(1.5, track.sendLevel)))
+                var busBuf = busInputs[busID] ?? ([Float](repeating: 0, count: totalFrames), [Float](repeating: 0, count: totalFrames))
+                for i in 0..<totalFrames {
+                    busBuf.left[i] += trackL[i] * sLvl
+                    busBuf.right[i] += trackR[i] * sLvl
+                }
+                busInputs[busID] = busBuf
+            }
+
+            renderedBuffers.append((track, trackL, trackR))
+        }
+
+        // Pass 2: Apply sidechain compression + Bus DSP and mix all into Master
+        for entry in renderedBuffers {
+            var bufL = entry.left
+            var bufR = entry.right
+            if let scID = entry.track.sidechainSourceTrackID, let key = sidechainKeys[scID] {
+                AudioDSPProcessor.applySidechainCompression(sidechain: key, left: &bufL, right: &bufR)
+            }
             mixTrackWithVolumeAutomation(
-                track: track,
-                trackL: trackL,
-                trackR: trackR,
+                track: entry.track,
+                trackL: bufL,
+                trackR: bufR,
+                into: &masterL,
+                masterR: &masterR,
+                startTime: 0,
+                sampleRate: sampleRate
+            )
+        }
+
+        for busTrack in document.tracks where busTrack.kind == .bus {
+            if busTrack.isMuted { continue }
+            if anySolo && !busTrack.isSolo { continue }
+            guard var busBuf = busInputs[busTrack.id] else { continue }
+            AudioDSPProcessor.process(effects: busTrack.effects, left: &busBuf.left, right: &busBuf.right, sampleRate: sampleRate)
+            mixTrackWithVolumeAutomation(
+                track: busTrack,
+                trackL: busBuf.left,
+                trackR: busBuf.right,
                 into: &masterL,
                 masterR: &masterR,
                 startTime: 0,
@@ -135,7 +185,11 @@ public enum AudioOfflineMixer {
         let chunkEnd = startTime + chunkDuration
         let secPerBeat = 60.0 / max(20.0, document.bpm)
 
-        for track in document.tracks {
+        var renderedBuffers: [(track: AudioTrack, left: [Float], right: [Float])] = []
+        var busInputs: [UUID: (left: [Float], right: [Float])] = [:]
+        var sidechainKeys: [UUID: [Float]] = [:]
+
+        for track in document.tracks where track.kind != .bus {
             if track.isMuted { continue }
             if anySolo && !track.isSolo { continue }
 
@@ -189,10 +243,52 @@ public enum AudioOfflineMixer {
             }
 
             AudioDSPProcessor.process(effects: track.effects, left: &trackL, right: &trackR, sampleRate: sampleRate)
+
+            var keyMono = [Float](repeating: 0, count: totalFrames)
+            for i in 0..<totalFrames {
+                keyMono[i] = 0.5 * (trackL[i] + trackR[i])
+            }
+            sidechainKeys[track.id] = keyMono
+
+            if let busID = track.sendBusID, track.sendLevel > 0.005 {
+                let sLvl = Float(max(0, min(1.5, track.sendLevel)))
+                var busBuf = busInputs[busID] ?? ([Float](repeating: 0, count: totalFrames), [Float](repeating: 0, count: totalFrames))
+                for i in 0..<totalFrames {
+                    busBuf.left[i] += trackL[i] * sLvl
+                    busBuf.right[i] += trackR[i] * sLvl
+                }
+                busInputs[busID] = busBuf
+            }
+
+            renderedBuffers.append((track, trackL, trackR))
+        }
+
+        for entry in renderedBuffers {
+            var bufL = entry.left
+            var bufR = entry.right
+            if let scID = entry.track.sidechainSourceTrackID, let key = sidechainKeys[scID] {
+                AudioDSPProcessor.applySidechainCompression(sidechain: key, left: &bufL, right: &bufR)
+            }
             mixTrackWithVolumeAutomation(
-                track: track,
-                trackL: trackL,
-                trackR: trackR,
+                track: entry.track,
+                trackL: bufL,
+                trackR: bufR,
+                into: &masterL,
+                masterR: &masterR,
+                startTime: startTime,
+                sampleRate: sampleRate
+            )
+        }
+
+        for busTrack in document.tracks where busTrack.kind == .bus {
+            if busTrack.isMuted { continue }
+            if anySolo && !busTrack.isSolo { continue }
+            guard var busBuf = busInputs[busTrack.id] else { continue }
+            AudioDSPProcessor.process(effects: busTrack.effects, left: &busBuf.left, right: &busBuf.right, sampleRate: sampleRate)
+            mixTrackWithVolumeAutomation(
+                track: busTrack,
+                trackL: busBuf.left,
+                trackR: busBuf.right,
                 into: &masterL,
                 masterR: &masterR,
                 startTime: startTime,

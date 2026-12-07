@@ -57,7 +57,7 @@ public final class LumaMCPServer: @unchecked Sendable {
             return encodeResponse(id: id, result: [
                 "protocolVersion": "2024-11-05",
                 "capabilities": ["tools": [:]],
-                "serverInfo": ["name": "LumaForge", "version": "1.1.0"]
+                "serverInfo": ["name": "LumaForge", "version": "1.2.0"]
             ])
 
         case "tools/list":

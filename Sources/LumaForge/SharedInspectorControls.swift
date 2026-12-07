@@ -85,7 +85,7 @@ struct ProVideoScopeView: View {
     let l10n: LocalizationManager
     let histogram: RGBHistogramData
     var scopes: VideoScopesData? = nil
-    @State private var mode: Int = 0 // 0=Histogram, 1=Waveform, 2=Parade
+    @State private var mode: Int = 0 // 0=Histogram, 1=Waveform, 2=Parade, 3=Vectorscope
 
     var body: some View {
         VStack(spacing: 4) {
@@ -93,16 +93,66 @@ struct ProVideoScopeView: View {
                 Text(l10n.t("scope.histogram")).tag(0)
                 Text(l10n.t("scope.waveform")).tag(1)
                 Text(l10n.t("scope.parade")).tag(2)
+                Text(l10n.t("scope.vectorscope")).tag(3)
             }
             .pickerStyle(.segmented)
             .controlSize(.mini)
 
             if mode == 0 || scopes == nil {
                 RGBHistogramView(histogram: histogram)
+            } else if mode == 3, let s = scopes {
+                VectorscopeCanvas(scopes: s)
+                    .frame(height: 88)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(Color.black.opacity(0.45)))
             } else if let s = scopes {
                 ScopeGridCanvas(scopes: s, showParade: mode == 2)
                     .frame(height: 68)
                     .background(RoundedRectangle(cornerRadius: 6).fill(Color.black.opacity(0.4)))
+            }
+        }
+    }
+}
+
+private struct VectorscopeCanvas: View {
+    let scopes: VideoScopesData
+
+    var body: some View {
+        Canvas { ctx, size in
+            let side = min(size.width, size.height) - 8
+            let radius = side * 0.5
+            let cx = size.width * 0.5
+            let cy = size.height * 0.5
+
+            // Circular graticule & crosshairs
+            ctx.stroke(Path(ellipseIn: CGRect(x: cx - radius, y: cy - radius, width: side, height: side)), with: .color(.white.opacity(0.18)), lineWidth: 1)
+            ctx.stroke(Path(ellipseIn: CGRect(x: cx - radius * 0.5, y: cy - radius * 0.5, width: side * 0.5, height: side * 0.5)), with: .color(.white.opacity(0.08)), lineWidth: 1)
+            var cross = Path()
+            cross.move(to: CGPoint(x: cx - radius, y: cy)); cross.addLine(to: CGPoint(x: cx + radius, y: cy))
+            cross.move(to: CGPoint(x: cx, y: cy - radius)); cross.addLine(to: CGPoint(x: cx, y: cy + radius))
+            ctx.stroke(cross, with: .color(.white.opacity(0.12)), lineWidth: 1)
+
+            // Skin-Tone I-Line (~123 deg)
+            var skinLine = Path()
+            skinLine.move(to: CGPoint(x: cx, y: cy))
+            let radAngle = 123.0 * .pi / 180.0
+            skinLine.addLine(to: CGPoint(x: cx + CGFloat(cos(radAngle)) * radius, y: cy - CGFloat(sin(radAngle)) * radius))
+            ctx.stroke(skinLine, with: .color(.orange.opacity(0.55)), lineWidth: 1)
+
+            // Chroma Cb/Cr cloud
+            let vec = scopes.vectorscope
+            let count = vec.count
+            guard count > 0 else { return }
+            let cell = side / CGFloat(count)
+            for vx in 0..<count {
+                for vy in 0..<vec[vx].count {
+                    let d = vec[vx][vy]
+                    if d < 0.04 { continue }
+                    let nx = Double(vx) / Double(max(1, count - 1)) - 0.5
+                    let ny = Double(vy) / Double(max(1, count - 1)) - 0.5
+                    let px = cx + CGFloat(nx) * side
+                    let py = cy - CGFloat(ny) * side
+                    ctx.fill(Path(CGRect(x: px, y: py, width: max(2, ceil(cell)), height: max(2, ceil(cell)))), with: .color(Color.cyan.opacity(Double(min(1, d * 1.4)))))
+                }
             }
         }
     }
@@ -380,11 +430,33 @@ struct ColorGradingSection: View {
     var histogram: RGBHistogramData? = nil
     var scopes: VideoScopesData? = nil
     var onLoadLUT: (() -> Void)? = nil
+    @State private var selectedHSLBand: String = "red"
+
+    private let hslBands: [(id: String, color: Color)] = [
+        ("red", .red),
+        ("yellow", .yellow),
+        ("green", .green),
+        ("cyan", .cyan),
+        ("blue", .blue),
+        ("magenta", .purple)
+    ]
 
     var body: some View {
         InspectorCard(title: l10n.t("color.section"), initiallyExpanded: false) {
             if let histogram {
                 ProVideoScopeView(l10n: l10n, histogram: histogram, scopes: scopes)
+            }
+
+            HStack {
+                Text(l10n.t("color.cst")).font(.system(size: 10.5)).foregroundStyle(.secondary)
+                Spacer()
+                Picker("", selection: $adjustments.colorSpaceTransform) {
+                    ForEach(ColorSpaceTransformPreset.allCases) { p in
+                        Text(l10n.t(p.localizationKey)).tag(p)
+                    }
+                }
+                .labelsHidden()
+                .controlSize(.mini)
             }
 
             HStack {
@@ -427,6 +499,41 @@ struct ColorGradingSection: View {
                 .controlSize(.mini)
             }
             InteractiveToneCurveView(points: $adjustments.toneCurvePoints)
+
+            Divider()
+
+            // Selective 6-Band HSL Qualifier
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text(l10n.t("color.hsl")).font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                    Spacer()
+                    if !adjustments.hslShifts.isEmpty {
+                        Button(l10n.t("common.reset")) { adjustments.hslShifts.removeAll() }
+                            .controlSize(.mini)
+                    }
+                }
+                HStack(spacing: 6) {
+                    ForEach(hslBands, id: \.id) { band in
+                        let active = selectedHSLBand == band.id
+                        Button {
+                            selectedHSLBand = band.id
+                        } label: {
+                            Circle()
+                                .fill(band.color)
+                                .frame(width: 16, height: 16)
+                                .overlay(Circle().stroke(active ? Color.white : Color.clear, lineWidth: 2))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                let bandBinding = Binding<HSLRangeShift>(
+                    get: { adjustments.hslShifts[selectedHSLBand] ?? HSLRangeShift() },
+                    set: { adjustments.hslShifts[selectedHSLBand] = $0 }
+                )
+                LabeledSliderRow(l10n.t("blend.hue"), value: bandBinding.hueShift, in: -90...90, defaultValue: 0, format: "%.0f°")
+                LabeledSliderRow(l10n.t("color.saturation"), value: bandBinding.saturationScale, in: 0...2, defaultValue: 1.0)
+                LabeledSliderRow(l10n.t("blend.luminosity"), value: bandBinding.lightnessOffset, in: -0.6...0.6, defaultValue: 0)
+            }
 
             if let onLoadLUT {
                 HStack {

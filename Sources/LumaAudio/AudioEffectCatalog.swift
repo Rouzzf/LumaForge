@@ -42,12 +42,36 @@ public struct DiscoveredAUv3Plugin: Sendable, Hashable, Identifiable {
     public let name: String
     public let manufacturer: String
     public let typeDescription: String
+    public let componentType: UInt32
+    public let componentSubType: UInt32
+    public let componentManufacturer: UInt32
 
-    public init(id: String, name: String, manufacturer: String, typeDescription: String) {
+    public var componentDescription: AudioComponentDescription {
+        AudioComponentDescription(
+            componentType: componentType,
+            componentSubType: componentSubType,
+            componentManufacturer: componentManufacturer,
+            componentFlags: 0,
+            componentFlagsMask: 0
+        )
+    }
+
+    public init(
+        id: String,
+        name: String,
+        manufacturer: String,
+        typeDescription: String,
+        componentType: UInt32 = 0,
+        componentSubType: UInt32 = 0,
+        componentManufacturer: UInt32 = 0
+    ) {
         self.id = id
         self.name = name
         self.manufacturer = manufacturer
         self.typeDescription = typeDescription
+        self.componentType = componentType
+        self.componentSubType = componentSubType
+        self.componentManufacturer = componentManufacturer
     }
 }
 
@@ -123,7 +147,10 @@ public enum AudioEffectCatalog {
                 id: "\(comp.audioComponentDescription.componentType)-\(comp.audioComponentDescription.componentSubType)-\(comp.audioComponentDescription.componentManufacturer)",
                 name: comp.name,
                 manufacturer: comp.manufacturerName,
-                typeDescription: typeStr
+                typeDescription: typeStr,
+                componentType: comp.audioComponentDescription.componentType,
+                componentSubType: comp.audioComponentDescription.componentSubType,
+                componentManufacturer: comp.audioComponentDescription.componentManufacturer
             )
         }
     }

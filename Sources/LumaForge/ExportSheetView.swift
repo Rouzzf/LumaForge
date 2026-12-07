@@ -23,6 +23,8 @@ struct ExportSheetView: View {
     @Bindable var vm: StudioViewModel
     @State private var imageChoice: ImageExportChoice = .png
     @State private var imageQuality: Double = 0.92
+    @State private var bitDepth: ExportBitDepth = .bit8
+    @State private var colorProfile: ExportColorProfile = .displayP3
     @State private var audioFormat: AudioExportFormat = .wav
     @State private var targetLUFS: Double = -14.0
     @State private var videoCodec: VideoExportCodec = .h264
@@ -53,6 +55,20 @@ struct ExportSheetView: View {
                 }
                 if imageChoice == .jpeg || imageChoice == .heic || imageChoice == .webp {
                     LabeledSliderRow(vm.l10n.t("export.quality"), value: $imageQuality, in: 0.2...1.0)
+                }
+                if imageChoice == .png || imageChoice == .tiff || imageChoice == .pdf || imageChoice == .jpeg {
+                    Picker(vm.l10n.t("export.bitDepth"), selection: $bitDepth) {
+                        Text("8-bit").tag(ExportBitDepth.bit8)
+                        Text("16-bit Deep").tag(ExportBitDepth.bit16)
+                    }
+                    .controlSize(.small)
+
+                    Picker(vm.l10n.t("export.colorProfile"), selection: $colorProfile) {
+                        Text("Display P3").tag(ExportColorProfile.displayP3)
+                        Text("sRGB").tag(ExportColorProfile.sRGB)
+                        Text("CMYK (Print)").tag(ExportColorProfile.cmyk)
+                    }
+                    .controlSize(.small)
                 }
 
             case .audio:
@@ -140,7 +156,16 @@ struct ExportSheetView: View {
                     statusText = "\(vm.l10n.t("export.success")): \(urls.map(\.lastPathComponent).joined(separator: ", "))"
                 default:
                     let fmt = ImageExportFormat(rawValue: imageChoice.rawValue) ?? .png
-                    try vm.renderEngine.exportImage(document: doc, project: vm.project, packageURL: vm.packageURL, format: fmt, quality: imageQuality, to: dest)
+                    try vm.renderEngine.exportImage(
+                        document: doc,
+                        project: vm.project,
+                        packageURL: vm.packageURL,
+                        format: fmt,
+                        quality: imageQuality,
+                        bitDepth: bitDepth,
+                        colorProfile: colorProfile,
+                        to: dest
+                    )
                     statusText = "\(vm.l10n.t("export.success")): \(dest.lastPathComponent)"
                 }
             } catch {
