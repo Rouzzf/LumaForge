@@ -1312,7 +1312,7 @@ public final class StudioViewModel {
             if proj.imageDocuments[docIdx].layers[lIdx].isLocked { return }
 
             var nx = proj.imageDocuments[docIdx].layers[lIdx].transform.x + deltaCanvas.width
-            var ny = proj.imageDocuments[docIdx].layers[lIdx].transform.y - deltaCanvas.height
+            var ny = proj.imageDocuments[docIdx].layers[lIdx].transform.y + deltaCanvas.height
             let docW = Double(max(1, proj.imageDocuments[docIdx].width))
             let docH = Double(max(1, proj.imageDocuments[docIdx].height))
             let snapThresh = 10.0

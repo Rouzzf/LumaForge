@@ -45,6 +45,7 @@ struct ImageStudioView: View {
                 GeometryReader { geo in
                     let docW = max(1.0, CGFloat(vm.activeImageDocument?.width ?? 1920))
                     let docH = max(1.0, CGFloat(vm.activeImageDocument?.height ?? 1080))
+                    let ptScale = min(geo.size.width / docW, geo.size.height / docH) * 0.90 * vm.canvasZoom
                     ZStack {
                         let isAnyBrushOrLasso = vm.activeImageTool == .brush || vm.activeImageTool == .eraser || vm.activeImageTool == .maskBrush || vm.activeImageTool == .marquee || vm.activeImageTool == .lasso || vm.activeImageTool == .cloneStamp || vm.activeImageTool == .spotHeal || vm.activeImageTool == .dodge || vm.activeImageTool == .burn || vm.activeImageTool == .liquify
                         let isTapTool = vm.activeImageTool == .eyedropper || vm.activeImageTool == .pen || vm.activeImageTool == .magicWand
@@ -97,9 +98,10 @@ struct ImageStudioView: View {
                                 vm.beginInteractiveEdit(actionKey: "transform.section")
                             },
                             onDragDelta: { delta in
+                                let scale = max(0.05, ptScale)
                                 let scaled = CGSize(
-                                    width: delta.width / max(0.2, vm.canvasZoom),
-                                    height: delta.height / max(0.2, vm.canvasZoom)
+                                    width: delta.width / scale,
+                                    height: delta.height / scale
                                 )
                                 vm.dragSelectedLayer(deltaCanvas: scaled)
                             },
@@ -382,6 +384,7 @@ struct ImageStudioView: View {
                             .allowsHitTesting(false)
                         }
                     }
+                    .coordinateSpace(name: "imageCanvasSpace")
                 }
 
                 Divider()
@@ -1246,7 +1249,7 @@ private struct DirectSelectBezierOverlay: View {
                     .frame(width: 7, height: 7)
                     .position(x: ix, y: iy)
                     .gesture(
-                        DragGesture(coordinateSpace: .global)
+                        DragGesture(coordinateSpace: .named("imageCanvasSpace"))
                             .onChanged { val in
                                 onDragBegin()
                                 let nx = Double((val.location.x - canvasRect.minX) / max(1, canvasRect.width))
@@ -1262,7 +1265,7 @@ private struct DirectSelectBezierOverlay: View {
                     .frame(width: 7, height: 7)
                     .position(x: ox, y: oy)
                     .gesture(
-                        DragGesture(coordinateSpace: .global)
+                        DragGesture(coordinateSpace: .named("imageCanvasSpace"))
                             .onChanged { val in
                                 onDragBegin()
                                 let nx = Double((val.location.x - canvasRect.minX) / max(1, canvasRect.width))
@@ -1279,7 +1282,7 @@ private struct DirectSelectBezierOverlay: View {
                     .frame(width: 9, height: 9)
                     .position(x: ax, y: ay)
                     .gesture(
-                        DragGesture(coordinateSpace: .global)
+                        DragGesture(coordinateSpace: .named("imageCanvasSpace"))
                             .onChanged { val in
                                 onDragBegin()
                                 let nx = Double((val.location.x - canvasRect.minX) / max(1, canvasRect.width))
@@ -1450,7 +1453,7 @@ private struct SelectionBoundingBoxOverlay: View {
                             onBegin()
                             let dx = val.translation.width - lastTranslation.width
                             lastTranslation = val.translation
-                            onRotateDelta(dx * 0.55)
+                            onRotateDelta(-dx * 0.55)
                         }
                         .onEnded { _ in onEnd() }
                 )

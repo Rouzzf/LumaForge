@@ -164,7 +164,7 @@ struct MetalCanvasView: NSViewRepresentable {
             let pressure = event.pressure > 0.01 ? Double(event.pressure) : 1.0
             if isPanning {
                 if let prev = lastPoint {
-                    let delta = CGSize(width: cur.x - prev.x, height: cur.y - prev.y)
+                    let delta = CGSize(width: cur.x - prev.x, height: -(cur.y - prev.y))
                     onPanDelta?(delta)
                 }
             } else if isTapOnlyMode {
@@ -194,7 +194,7 @@ struct MetalCanvasView: NSViewRepresentable {
             if event.modifierFlags.contains(.command) || event.modifierFlags.contains(.option) {
                 onZoomDelta?(Double(event.scrollingDeltaY) * 0.008)
             } else {
-                onPanDelta?(CGSize(width: event.scrollingDeltaX, height: -event.scrollingDeltaY))
+                onPanDelta?(CGSize(width: event.scrollingDeltaX, height: event.scrollingDeltaY))
             }
         }
 
