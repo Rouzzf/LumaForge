@@ -2,7 +2,7 @@
 
 [![macOS](https://img.shields.io/badge/macOS-14.0%2B%20Apple%20Silicon-0A84FF?logo=apple)](https://github.com/Rouzzf/LumaForge/releases)
 [![Swift 6](https://img.shields.io/badge/Swift-6.0-F05138?logo=swift)](https://swift.org)
-[![Release](https://img.shields.io/github/v/release/Rouzzf/LumaForge)](https://github.com/Rouzzf/LumaForge/releases/tag/v2.0.0)
+[![Release](https://img.shields.io/github/v/release/Rouzzf/LumaForge)](https://github.com/Rouzzf/LumaForge/releases/tag/v2.1.0)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 **LumaForge** 是一款面向 macOS Apple Silicon 原生打造的跨模态全能创作工作站，在单一 GPU 加速 `.luma` 工程架构下深度整合 **专业图像精修与 UI 设计**、**实时多轨音频 DAW 与 MIDI 编曲** 以及 **非线性视频剪辑与广电级调色**。
@@ -11,7 +11,17 @@
 
 ---
 
-## v2.0.0（"Real-Time Pro Core" 实时专业内核版）重磅升级
+## v2.1.0（4 大职业工作流模式深度重构）
+
+顶部工具栏切换模式后，不再只是开关底部控制台，而是**整体重排各工作台的界面结构、工具栏、检视面板与功能入口**，精准适配不同使用场景：
+- **轻松模式（`.casual` / 一键出片）**：隐藏复杂专业参数，左侧精简为 6 项高频基础工具 + **6 款一键风格滤镜**（电影青橙、落日余晖、日系胶片、高反差黑白、鲜明清透、柔和人像）；顶部提供 Express AI 魔法条；剪辑与音频自动精简为短视频快剪与播客配乐工作台。
+- **专业设计（`.designer` / Photoshop + Figma 场景）**：自动进入图像工作台，显示完整 22 工具箱、**专业设计捷径栏**（PSD 导入、CMYK 软打样、新建主组件、矢量布尔运算），默认展开 **历史快照面板**、标尺参考线及设计令牌/组件面板。
+- **专业剪辑（`.editor` / Premiere + DaVinci + 混音场景）**：自动进入视频工作台并在监视器旁常驻 **广电级监看示波器停靠栏**（大号 SMPTE 时码、Rec.709 矢量示波器/RGB 分量图、一键复制 `FCPXML`/`EDL`），完整启用波纹/滚动/滑移/滑动修剪；切换音频工作台时默认直达 **Mixer 混音台 & AUv3 插件机架**。
+- **开发者模式（`.developer` / Dev Mode + 引擎研发）**：右侧检视器顶部常驻 **Dev Mode 标注与代码面板**（实时展示盒模型属性及 `SwiftUI` / `CSS` / `JSON` 代码与一键复制），音视频工作台顶部显示实时节点遥测条，并开启底部 **JS REPL / Metal 实时编译 / JSON 清单 / MCP 调试控制台**。
+
+---
+
+## v2.0.0（"Real-Time Pro Core" 实时专业内核版）回顾
 
 - **真·实时多轨音频引擎（`AVAudioEngine`）与 AUv3 完整机架**：
   - 每条音轨拥有独立实时节点链 `AVAudioPlayerNode -> AVAudioUnitEQ -> [AUv3 插件链] -> AVAudioMixerNode -> mainMixerNode`，回放过程中拖动音量、声像、静音/独奏、3 段 EQ 及 AUv3 旁通实现**零延迟即时生效**。

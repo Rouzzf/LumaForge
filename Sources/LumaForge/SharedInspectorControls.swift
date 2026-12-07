@@ -87,6 +87,13 @@ struct ProVideoScopeView: View {
     var scopes: VideoScopesData? = nil
     @State private var mode: Int = 0 // 0=Histogram, 1=Waveform, 2=Parade, 3=Vectorscope
 
+    init(l10n: LocalizationManager, histogram: RGBHistogramData, scopes: VideoScopesData? = nil, initialMode: Int = 0) {
+        self.l10n = l10n
+        self.histogram = histogram
+        self.scopes = scopes
+        self._mode = State(initialValue: initialMode)
+    }
+
     var body: some View {
         VStack(spacing: 4) {
             Picker("", selection: $mode) {

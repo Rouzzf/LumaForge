@@ -8,23 +8,36 @@ struct VideoStudioView: View {
 
     var body: some View {
         HSplitView {
-            // Left + Center: Monitor & Multi-Track Timeline
+            // Left + Center: Persona-Adaptive Monitor + Multi-Track Timeline
             VSplitView {
-                // Top: GPU Video Preview Monitor + Transport
+                // Top: Express Casual Bar (Easy Mode) + GPU Video Preview Monitor + Optional Broadcast Scopes Dock (Pro Editor)
                 VStack(spacing: 0) {
-                    MetalCanvasView(
-                        ciImage: vm.currentVideoCI(),
-                        showCheckerboard: false,
-                        zoom: 1.0,
-                        pan: .zero,
-                        renderVersion: vm.videoRenderVersion,
-                        docSize: CGSize(
-                            width: CGFloat(vm.activeVideoDocument?.width ?? 1920),
-                            height: CGFloat(vm.activeVideoDocument?.height ?? 1080)
-                        ),
-                        onDragDelta: { _ in }
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    if vm.persona.showsQuickMagicBar {
+                        casualShortVideoBar
+                        Divider()
+                    }
+
+                    HStack(spacing: 0) {
+                        MetalCanvasView(
+                            ciImage: vm.currentVideoCI(),
+                            showCheckerboard: false,
+                            zoom: 1.0,
+                            pan: .zero,
+                            renderVersion: vm.videoRenderVersion,
+                            docSize: CGSize(
+                                width: CGFloat(vm.activeVideoDocument?.width ?? 1920),
+                                height: CGFloat(vm.activeVideoDocument?.height ?? 1080)
+                            ),
+                            onDragDelta: { _ in }
+                        )
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                        if vm.persona.showsBroadcastScopesDock {
+                            Divider()
+                            BroadcastVideoScopesDock(vm: vm)
+                                .frame(width: 232)
+                        }
+                    }
 
                     Divider()
                     videoTransportBar
@@ -37,17 +50,24 @@ struct VideoStudioView: View {
             }
             .frame(minWidth: 480)
 
-            // Right: Clip & Subtitle Inspector
+            // Right: Persona-Adaptive Clip & Subtitle Inspector
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
+                    if vm.persona.showsDevCodeInspector {
+                        VideoDeveloperTelemetryCard(vm: vm)
+                    }
                     if let clip = vm.selectedVideoClip {
-                        clipInspector(clip: clip)
+                        if vm.persona.usesSimplifiedTools {
+                            casualVideoClipInspector(clip: clip)
+                        } else {
+                            clipInspector(clip: clip)
+                        }
                     }
                     subtitleInspector
                 }
                 .padding(12)
             }
-            .frame(minWidth: 260, idealWidth: 295, maxWidth: 350)
+            .frame(minWidth: 260, idealWidth: vm.persona.showsDevCodeInspector ? 320 : 295, maxWidth: 370)
         }
     }
 
@@ -126,27 +146,29 @@ struct VideoStudioView: View {
                 vm.insertFreezeFrameAtPlayhead()
             }
 
-            Divider().frame(height: 14)
+            if !vm.persona.usesSimplifiedTools {
+                Divider().frame(height: 14)
 
-            StudioIconButton(
-                systemImage: "bolt.circle",
-                size: 24,
-                isActive: vm.useProxyMedia,
-                activeColor: .yellow,
-                helpText: vm.l10n.t("video.proxyToggle")
-            ) {
-                vm.useProxyMedia.toggle()
-                vm.videoPipeline.invalidateCache()
-                vm.refreshVideoPreview()
+                StudioIconButton(
+                    systemImage: "bolt.circle",
+                    size: 24,
+                    isActive: vm.useProxyMedia,
+                    activeColor: .yellow,
+                    helpText: vm.l10n.t("video.proxyToggle")
+                ) {
+                    vm.useProxyMedia.toggle()
+                    vm.videoPipeline.invalidateCache()
+                    vm.refreshVideoPreview()
+                }
+                StudioIconButton(
+                    systemImage: vm.isGeneratingProxies ? "hourglass" : "film.circle",
+                    size: 24,
+                    helpText: vm.l10n.t("video.generateProxies")
+                ) {
+                    vm.generateProxiesForVideoTimeline()
+                }
+                .disabled(vm.isGeneratingProxies)
             }
-            StudioIconButton(
-                systemImage: vm.isGeneratingProxies ? "hourglass" : "film.circle",
-                size: 24,
-                helpText: vm.l10n.t("video.generateProxies")
-            ) {
-                vm.generateProxiesForVideoTimeline()
-            }
-            .disabled(vm.isGeneratingProxies)
         }
         .padding(.horizontal, 10)
         .frame(height: 34)
@@ -203,43 +225,45 @@ struct VideoStudioView: View {
 
                 Spacer(minLength: 8)
 
-                Picker("", selection: $vm.videoTrimMode) {
-                    ForEach(TimelineTrimMode.allCases, id: \.self) { m in
-                        Text(vm.l10n.t(m.localizationKey)).tag(m)
+                if !vm.persona.usesSimplifiedTools {
+                    Picker("", selection: $vm.videoTrimMode) {
+                        ForEach(TimelineTrimMode.allCases, id: \.self) { m in
+                            Text(vm.l10n.t(m.localizationKey)).tag(m)
+                        }
                     }
-                }
-                .labelsHidden()
-                .controlSize(.mini)
-                .frame(width: 96)
-                .help(vm.l10n.t("video.trimMode"))
-
-                if let clipID = vm.selectedVideoClipID, vm.videoTrimMode != .select {
-                    Button("-0.5s") { vm.applyTrimAction(clipID: clipID, deltaSeconds: -0.5) }.controlSize(.mini)
-                    Button("+0.5s") { vm.applyTrimAction(clipID: clipID, deltaSeconds: 0.5) }.controlSize(.mini)
-                }
-
-                if vm.isVideoPlaying || abs(vm.videoPlaybackRate - 1.0) > 0.1 {
-                    Text(String(format: "%.1fx", vm.videoPlaybackRate))
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(Color.orange.opacity(0.24)))
-                }
-
-                Button("I") { vm.markVideoInPoint() }
+                    .labelsHidden()
                     .controlSize(.mini)
-                    .help("\(vm.l10n.t("video.markIn")) (I)")
-                Button("O") { vm.markVideoOutPoint() }
-                    .controlSize(.mini)
-                    .help("\(vm.l10n.t("video.markOut")) (O)")
-                if vm.activeVideoDocument?.inPoint != nil, vm.activeVideoDocument?.outPoint != nil {
-                    Button {
-                        vm.extractVideoInOutRange()
-                    } label: {
-                        Image(systemName: "scissors.badge.ellipsis")
+                    .frame(width: 96)
+                    .help(vm.l10n.t("video.trimMode"))
+
+                    if let clipID = vm.selectedVideoClipID, vm.videoTrimMode != .select {
+                        Button("-0.5s") { vm.applyTrimAction(clipID: clipID, deltaSeconds: -0.5) }.controlSize(.mini)
+                        Button("+0.5s") { vm.applyTrimAction(clipID: clipID, deltaSeconds: 0.5) }.controlSize(.mini)
                     }
-                    .controlSize(.mini)
-                    .help(vm.l10n.t("video.extractRange"))
+
+                    if vm.isVideoPlaying || abs(vm.videoPlaybackRate - 1.0) > 0.1 {
+                        Text(String(format: "%.1fx", vm.videoPlaybackRate))
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(Color.orange.opacity(0.24)))
+                    }
+
+                    Button("I") { vm.markVideoInPoint() }
+                        .controlSize(.mini)
+                        .help("\(vm.l10n.t("video.markIn")) (I)")
+                    Button("O") { vm.markVideoOutPoint() }
+                        .controlSize(.mini)
+                        .help("\(vm.l10n.t("video.markOut")) (O)")
+                    if vm.activeVideoDocument?.inPoint != nil, vm.activeVideoDocument?.outPoint != nil {
+                        Button {
+                            vm.extractVideoInOutRange()
+                        } label: {
+                            Image(systemName: "scissors.badge.ellipsis")
+                        }
+                        .controlSize(.mini)
+                        .help(vm.l10n.t("video.extractRange"))
+                    }
                 }
 
                 StudioIconButton(
@@ -1054,5 +1078,140 @@ private struct InteractiveBezierGraphEditor: View {
             }
         }
         .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.05)))
+    }
+}
+
+extension VideoStudioView {
+    private var casualShortVideoBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                Label(vm.l10n.t("persona.casual.shortVideoBar"), systemImage: "sparkles")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(.purple)
+                    .fixedSize()
+                StudioPillButton(title: "9:16 Vertical", systemImage: "aspectratio", height: 24) {
+                    if let p = CanvasPreset.preset(id: "vertical9x16") { vm.applyCanvasPreset(p) }
+                }
+                StudioPillButton(title: vm.l10n.t("ai.autoCaptions"), systemImage: "captions.bubble", height: 24) { vm.runAIAutoCaptions() }
+                StudioPillButton(title: vm.l10n.t("ai.autoColor"), systemImage: "wand.and.rays", height: 24) { vm.runAIAutoColor() }
+                StudioPillButton(title: vm.l10n.t("ai.detectBeats"), systemImage: "metronome", height: 24) { vm.runAIDetectBeats() }
+                StudioPillButton(title: "Lo-Fi Score", systemImage: "music.quarternote.3", height: 24) { vm.runAIComposeMusic(mood: .lofi) }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+        }
+        .background(Color.purple.opacity(0.08))
+    }
+
+    @ViewBuilder
+    private func casualVideoClipInspector(clip: VideoClip) -> some View {
+        let binding = Binding<VideoClip>(
+            get: { vm.selectedVideoClip ?? clip },
+            set: { updated in vm.updateSelectedVideoClip { $0 = updated } }
+        )
+        InspectorCard(title: clip.name) {
+            LabeledSliderRow(vm.l10n.t("video.speed"), value: binding.speed, in: 0.5...3.0, defaultValue: 1.0, format: "%.2fx")
+            LabeledSliderRow(vm.l10n.t("video.fadeIn"), value: binding.fadeIn, in: 0...3.0, defaultValue: 0, format: "%.2fs")
+            LabeledSliderRow(vm.l10n.t("video.fadeOut"), value: binding.fadeOut, in: 0...3.0, defaultValue: 0, format: "%.2fs")
+
+            Text(vm.l10n.t("persona.casual.styles"))
+                .font(.system(size: 10.5, weight: .bold))
+                .foregroundStyle(.secondary)
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 6) {
+                ForEach(CasualStylePreset.allPresets) { preset in
+                    Button(vm.l10n.t(preset.nameKey)) {
+                        vm.applyCasualStylePreset(preset)
+                    }
+                    .controlSize(.small)
+                    .frame(maxWidth: .infinity)
+                }
+            }
+        }
+    }
+}
+
+private struct BroadcastVideoScopesDock: View {
+    @Bindable var vm: StudioViewModel
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Image(systemName: "waveform.path.ecg")
+                        .foregroundStyle(.orange)
+                    Text(vm.l10n.t("persona.editor.scopesDock"))
+                        .font(.system(size: 11, weight: .bold))
+                    Spacer()
+                }
+
+                if let doc = vm.activeVideoDocument {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(TimelineMath.formatSMPTE(seconds: vm.videoPlayhead, fps: doc.fps))
+                            .font(.system(size: 18, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.orange)
+                        Text("\(doc.width)×\(doc.height) · \(Int(doc.fps)) fps · \(vm.l10n.t(vm.videoTrimMode.localizationKey))")
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(Color.black.opacity(0.35)))
+                }
+
+                ProVideoScopeView(
+                    l10n: vm.l10n,
+                    histogram: vm.rgbHistogram,
+                    scopes: vm.videoScopes,
+                    initialMode: 3
+                )
+
+                HStack(spacing: 6) {
+                    Button(vm.l10n.t("persona.developer.copyFCPXML")) {
+                        vm.copyVideoInterchangeToPasteboard(edl: false)
+                    }
+                    .controlSize(.mini)
+                    Button(vm.l10n.t("persona.developer.copyEDL")) {
+                        vm.copyVideoInterchangeToPasteboard(edl: true)
+                    }
+                    .controlSize(.mini)
+                }
+            }
+            .padding(10)
+        }
+        .background(Color.orange.opacity(0.04))
+    }
+}
+
+private struct VideoDeveloperTelemetryCard: View {
+    @Bindable var vm: StudioViewModel
+
+    var body: some View {
+        InspectorCard(title: vm.l10n.t("persona.developer.devModeSpec"), initiallyExpanded: true) {
+            if let doc = vm.activeVideoDocument {
+                let clipCount = doc.tracks.reduce(0) { $0 + $1.clips.count }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("\(doc.width)×\(doc.height) @ \(Int(doc.fps))fps · \(TimelineMath.formatSMPTE(seconds: vm.videoPlayhead, fps: doc.fps))")
+                        .font(.system(size: 10.5, design: .monospaced))
+                    Text("tracks: \(doc.tracks.count) · clips: \(clipCount) · markers: \(doc.markers.count)")
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                    if let sel = vm.selectedVideoClip {
+                        Text("selected: \(sel.name) · kf: \(sel.keyframes.allKeyframeTimes.count)")
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(.green)
+                    }
+                }
+            }
+            HStack(spacing: 6) {
+                Button(vm.l10n.t("persona.developer.copyFCPXML")) {
+                    vm.copyVideoInterchangeToPasteboard(edl: false)
+                }
+                .controlSize(.small)
+                Button(vm.l10n.t("persona.developer.copyEDL")) {
+                    vm.copyVideoInterchangeToPasteboard(edl: true)
+                }
+                .controlSize(.small)
+            }
+        }
     }
 }

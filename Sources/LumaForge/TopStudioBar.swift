@@ -62,15 +62,27 @@ struct TopStudioBar: View {
                 Menu {
                     ForEach(WorkspacePersona.allCases) { p in
                         Button {
-                            vm.applyPersona(p)
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                vm.applyPersona(p)
+                            }
                         } label: {
-                            Label(vm.l10n.t(p.titleKey), systemImage: p.iconName)
+                            Label(
+                                "\(vm.l10n.t(p.titleKey)) — \(vm.l10n.t(p.descriptionKey))",
+                                systemImage: vm.persona == p ? "checkmark.circle.fill" : p.iconName
+                            )
                         }
                     }
                 } label: {
+                    let personaTint: Color = switch vm.persona {
+                    case .casual: .purple
+                    case .designer: .blue
+                    case .editor: .orange
+                    case .developer: .green
+                    }
                     HStack(spacing: 4) {
                         Image(systemName: vm.persona.iconName)
-                            .font(.system(size: 11))
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(personaTint)
                         Text(vm.l10n.t(vm.persona.titleKey))
                             .font(.system(size: 11, weight: .semibold))
                             .lineLimit(1)
@@ -78,7 +90,8 @@ struct TopStudioBar: View {
                     .fixedSize(horizontal: true, vertical: false)
                     .padding(.horizontal, 8)
                     .frame(height: 26)
-                    .background(Capsule().fill(Color.primary.opacity(0.07)))
+                    .background(Capsule().fill(personaTint.opacity(0.16)))
+                    .overlay(Capsule().stroke(personaTint.opacity(0.45), lineWidth: 1))
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()

@@ -2748,7 +2748,52 @@ public final class StudioViewModel {
         persona = newPersona
         keymap = newPersona.defaultKeymap
         showDevConsole = newPersona.showsDevConsoleByDefault
-        statusMessage = "\(l10n.t(newPersona.titleKey)) · \(l10n.t(keymap.titleKey))"
+        showHistoryPanel = newPersona.showsHistoryPanelByDefault
+        showRulers = newPersona.showsRulersByDefault
+        audioBottomTab = newPersona.prefersAudioMixerByDefault ? 1 : 0
+
+        switch newPersona {
+        case .casual:
+            showCanvasGrid = false
+            showCMYKSoftProof = false
+            if activeImageTool != .select && activeImageTool != .crop && activeImageTool != .brush && activeImageTool != .eraser && activeImageTool != .text && activeImageTool != .shape {
+                activeImageTool = .select
+            }
+        case .designer:
+            project.activeMode = .image
+            showCMYKSoftProof = false
+        case .editor:
+            project.activeMode = .video
+            isSnappingEnabled = true
+            scopeDisplayMode = 3
+            refreshVideoScopes()
+        case .developer:
+            break
+        }
+        statusMessage = "\(l10n.t(newPersona.titleKey)) · \(l10n.t(newPersona.descriptionKey))"
+    }
+
+    public func applyCasualStylePreset(_ preset: CasualStylePreset) {
+        if project.activeMode == .video {
+            guard selectedVideoClipID != nil else { return }
+            updateSelectedVideoClip { clip in
+                clip.colorAdjustments = preset.adjustments
+            }
+        } else {
+            guard selectedLayerID != nil else { return }
+            updateSelectedLayer { layer in
+                layer.colorAdjustments = preset.adjustments
+            }
+        }
+        statusMessage = "\(l10n.t(preset.nameKey))"
+    }
+
+    public func copyVideoInterchangeToPasteboard(edl: Bool) {
+        guard let doc = activeVideoDocument else { return }
+        let text = edl ? EDLExporter.serializeCMX3600(document: doc) : FCPXMLExporter.serialize(document: doc)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        statusMessage = edl ? "CMX 3600 EDL copied" : "FCPXML 1.10 copied"
     }
 
     public func cycleAppearance() {

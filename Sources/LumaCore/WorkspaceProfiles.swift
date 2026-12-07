@@ -39,6 +39,103 @@ public enum WorkspacePersona: String, Codable, CaseIterable, Sendable, Identifia
     public var expandsAdvancedInspectorsByDefault: Bool {
         self != .casual
     }
+
+    public var usesSimplifiedTools: Bool {
+        self == .casual
+    }
+
+    public var showsProDesignDock: Bool {
+        self == .designer
+    }
+
+    public var showsBroadcastScopesDock: Bool {
+        self == .editor
+    }
+
+    public var showsDevCodeInspector: Bool {
+        self == .developer
+    }
+
+    public var showsHistoryPanelByDefault: Bool {
+        self == .designer
+    }
+
+    public var showsRulersByDefault: Bool {
+        self == .designer || self == .developer
+    }
+
+    public var prefersAudioMixerByDefault: Bool {
+        self == .editor
+    }
+
+    public var defaultStudioMode: StudioMode {
+        switch self {
+        case .casual, .designer, .developer: return .image
+        case .editor: return .video
+        }
+    }
+
+    public var accentHex: String {
+        switch self {
+        case .casual: return "#AF52DE"
+        case .designer: return "#0A84FF"
+        case .editor: return "#FF9F0A"
+        case .developer: return "#30D158"
+        }
+    }
+}
+
+public struct CasualStylePreset: Identifiable, Hashable, Sendable {
+    public let id: String
+    public let nameKey: String
+    public let previewHex: String
+    public let adjustments: ColorAdjustments
+
+    public init(id: String, nameKey: String, previewHex: String, adjustments: ColorAdjustments) {
+        self.id = id
+        self.nameKey = nameKey
+        self.previewHex = previewHex
+        self.adjustments = adjustments
+    }
+
+    public static let allPresets: [CasualStylePreset] = [
+        CasualStylePreset(
+            id: "cinematic",
+            nameKey: "style.cinematic",
+            previewHex: "#1F6F8B",
+            adjustments: ColorAdjustments(exposure: 0.05, contrast: 1.18, temperature: -6, saturation: 0.92, colorBalanceShadowTint: ColorRGBA(r: 0.0, g: 0.14, b: 0.22, a: 1), colorBalanceHighlightTint: ColorRGBA(r: 0.18, g: 0.08, b: 0.0, a: 1))
+        ),
+        CasualStylePreset(
+            id: "sunset",
+            nameKey: "style.sunset",
+            previewHex: "#F97316",
+            adjustments: ColorAdjustments(exposure: 0.15, contrast: 1.08, highlights: -0.18, temperature: 18, tint: 6, saturation: 1.24, vibrance: 0.28)
+        ),
+        CasualStylePreset(
+            id: "fujiFilm",
+            nameKey: "style.fujiFilm",
+            previewHex: "#10B981",
+            adjustments: ColorAdjustments(exposure: 0.08, contrast: 1.12, shadows: 0.14, temperature: -4, saturation: 1.10, vibrance: 0.22)
+        ),
+        CasualStylePreset(
+            id: "noir",
+            nameKey: "style.noir",
+            previewHex: "#374151",
+            adjustments: ColorAdjustments(contrast: 1.35, shadows: -0.15, saturation: 0.0)
+        ),
+        CasualStylePreset(
+            id: "vivid",
+            nameKey: "style.vivid",
+            previewHex: "#EC4899",
+            adjustments: ColorAdjustments(exposure: 0.10, contrast: 1.15, saturation: 1.34, vibrance: 0.35)
+        ),
+        CasualStylePreset(
+            id: "portrait",
+            nameKey: "style.portrait",
+            previewHex: "#F59E0B",
+            adjustments: ColorAdjustments(exposure: 0.18, contrast: 1.04, highlights: -0.22, shadows: 0.20, temperature: 8, vibrance: 0.16)
+        )
+    ]
 }
 
 public enum KeymapProfile: String, Codable, CaseIterable, Sendable, Identifiable {

@@ -11,6 +11,14 @@ struct AudioStudioView: View {
             audioToolbar
             Divider()
 
+            if vm.persona.showsQuickMagicBar {
+                casualPodcastExpressBar
+                Divider()
+            } else if vm.persona.showsDevCodeInspector {
+                audioDeveloperTelemetryBar
+                Divider()
+            }
+
             VSplitView {
                 // Top: Multi-track Waveform / Spectrogram Timeline (Click/Drag to Scrub + Markers)
                 audioTimelineArea
@@ -441,13 +449,15 @@ struct AudioStudioView: View {
                         .font(.system(size: 10.5, design: .monospaced))
                         .controlSize(.small)
 
-                    Button {
-                        vm.importSoundFontForSelectedTrack()
-                    } label: {
-                        Label(vm.l10n.t("audio.loadSoundFont"), systemImage: "pianokeys.inverse")
-                            .font(.system(size: 10.5))
+                    if !vm.persona.usesSimplifiedTools {
+                        Button {
+                            vm.importSoundFontForSelectedTrack()
+                        } label: {
+                            Label(vm.l10n.t("audio.loadSoundFont"), systemImage: "pianokeys.inverse")
+                                .font(.system(size: 10.5))
+                        }
+                        .controlSize(.small)
                     }
-                    .controlSize(.small)
 
                     HStack(spacing: 4) {
                         Circle()
@@ -599,7 +609,7 @@ struct AudioStudioView: View {
                                     .font(.system(size: 9, design: .monospaced))
                                     .foregroundStyle(.secondary)
 
-                                if track.kind != .bus, let doc = vm.activeAudioDocument {
+                                if !vm.persona.usesSimplifiedTools, track.kind != .bus, let doc = vm.activeAudioDocument {
                                     let buses = doc.tracks.filter { $0.kind == .bus }
                                     if !buses.isEmpty {
                                         Picker("Bus", selection: Binding(
@@ -647,7 +657,7 @@ struct AudioStudioView: View {
                             Text("\(track.name) · DSP")
                                 .font(.system(size: 12, weight: .bold))
                             Spacer()
-                            if let doc = vm.activeAudioDocument {
+                            if !vm.persona.usesSimplifiedTools, let doc = vm.activeAudioDocument {
                                 let scSources = doc.tracks.filter { $0.id != track.id && $0.kind != .bus }
                                 Picker("SC", selection: Binding(
                                     get: { track.sidechainSourceTrackID },
@@ -661,7 +671,7 @@ struct AudioStudioView: View {
                                 .controlSize(.mini)
                             }
 
-                            if !vm.pluginManager.discoveredAUv3.isEmpty {
+                            if !vm.persona.usesSimplifiedTools, !vm.pluginManager.discoveredAUv3.isEmpty {
                                 Menu(vm.l10n.t("audio.addInsert")) {
                                     ForEach(vm.pluginManager.discoveredAUv3.prefix(16)) { au in
                                         Button(au.name) { vm.addAUv3InsertToSelectedTrack(au) }
@@ -987,5 +997,43 @@ private struct SpectrogramCanvas: View {
                 }
             }
         }
+    }
+}
+
+extension AudioStudioView {
+    private var casualPodcastExpressBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                Label(vm.l10n.t("persona.casual.podcastBar"), systemImage: "sparkles")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(.purple)
+                    .fixedSize()
+                StudioPillButton(title: vm.l10n.t("ai.removeSilence"), systemImage: "waveform.slash", height: 24) { vm.runAIRemoveSilence() }
+                StudioPillButton(title: vm.l10n.t("ai.autoDuck"), systemImage: "speaker.wave.2", height: 24) { vm.runAIAutoDuckMusic() }
+                StudioPillButton(title: "AI Lo-Fi Beat", systemImage: "music.quarternote.3", height: 24) { vm.runAIComposeMusic(mood: .lofi) }
+                StudioPillButton(title: "AI Cinematic", systemImage: "film", height: 24) { vm.runAIComposeMusic(mood: .cinematic) }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+        }
+        .background(Color.purple.opacity(0.08))
+    }
+
+    private var audioDeveloperTelemetryBar: some View {
+        HStack(spacing: 12) {
+            Label(vm.l10n.t("persona.developer.audioTelemetry"), systemImage: "waveform.and.magnifyingglass")
+                .font(.system(size: 10.5, weight: .bold))
+                .foregroundStyle(.green)
+            if let doc = vm.activeAudioDocument {
+                let inserts = doc.tracks.reduce(0) { $0 + $1.auv3Inserts.count }
+                Text("\(Int(doc.sampleRate)) Hz · \(Int(doc.bpm)) BPM · Live Strips: \(vm.audioEngine.liveTrackStripCount) · AUv3 Inserts: \(inserts) · CoreMIDI: \(vm.midiInput.connectedDeviceNames.count)")
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 5)
+        .background(Color.green.opacity(0.07))
     }
 }

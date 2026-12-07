@@ -2,7 +2,7 @@
 
 [![macOS](https://img.shields.io/badge/macOS-14.0%2B%20Apple%20Silicon-0A84FF?logo=apple)](https://github.com/Rouzzf/LumaForge/releases)
 [![Swift 6](https://img.shields.io/badge/Swift-6.0-F05138?logo=swift)](https://swift.org)
-[![Release](https://img.shields.io/github/v/release/Rouzzf/LumaForge)](https://github.com/Rouzzf/LumaForge/releases/tag/v2.0.0)
+[![Release](https://img.shields.io/github/v/release/Rouzzf/LumaForge)](https://github.com/Rouzzf/LumaForge/releases/tag/v2.1.0)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 **LumaForge** is a native macOS Apple Silicon cross-modal creative workstation integrating **Photo & UI Design**, **Multi-Track DAW & MIDI Studio**, and **Non-Linear Video & Color Grading** inside a single zero-electron GPU-accelerated `.luma` project architecture.
@@ -11,7 +11,17 @@
 
 ---
 
-## What's New in v2.0.0 ("Real-Time Pro Core")
+## What's New in v2.1.0 ("4 Purpose-Built Persona Workspaces")
+
+Switching workspace modes in the top bar now transforms the entire layout, toolset, inspectors, and workflow to fit each user role:
+- **Easy Mode (`.casual`)**: Decluttered Express Creator workflow — swaps the 22-tool grid for 6 essential tools + **One-Click Style Looks** (`Cinema Teal`, `Warm Sunset`, `Film Classic`, `High Noir`, `Vivid Pop`, `Soft Portrait`), quick sliders, Express AI Magic Bar, CapCut-style simplified timeline, and Express Podcast/Beat bar.
+- **Pro Design (`.designer`)**: Full Photoshop/Figma workstation — switches straight to Image Studio with full 22-tool grid, **Pro Design Quick Dock** (`Import PSD`, `CMYK Proof`, `Create Component`, `Vector Boolean`), **Visual History Panel** open by default, Pixel Rulers, and Design Tokens & Components expanded.
+- **Pro Editor (`.editor`)**: Premiere/DaVinci Broadcast NLE & Mixing suite — switches straight to Video Studio with a permanent **Broadcast Scopes Dock** (live SMPTE Timecode, Rec.709 Vectorscope/Parade/Waveform, quick `FCPXML`/`EDL` copy), full `Ripple / Roll / Slip / Slide` trim modes, and Audio Studio defaulted to **Mixer & DSP Console + AUv3 Rack**.
+- **Developer (`.developer`)**: Technical Design & Engine Lab — adds a live **Dev Mode Spec Inspector** (`SwiftUI` | `CSS` | `JSON` code generator with box model telemetry), Sequence & Live `AVAudioEngine` Telemetry strips, plus the bottom JS REPL / Live Metal Compiler / JSON Manifest / MCP Inspector console.
+
+---
+
+## v2.0.0 ("Real-Time Pro Core") Highlights
 
 - **True Real-Time Per-Track Audio Engine (`AVAudioEngine`) & AUv3 Insert Rack**:
   - Dedicated per-track `AVAudioPlayerNode -> AVAudioUnitEQ -> [AUv3 Inserts] -> AVAudioMixerNode -> mainMixerNode` graph enabling glitch-free live volume, pan, mute/solo, 3-band EQ, and AUv3 bypass tweaking during playback.

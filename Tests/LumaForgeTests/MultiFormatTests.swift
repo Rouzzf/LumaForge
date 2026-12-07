@@ -72,12 +72,27 @@ struct MultiFormatTests {
         #expect(xmlStr.contains("Beat 1"))
     }
 
-    @Test("WorkspacePersona, KeymapProfile, and CanvasPreset definitions are complete")
+    @Test("WorkspacePersona, KeymapProfile, CanvasPreset, and CasualStylePreset are mutually distinct")
     func personasAndPresets() {
         #expect(WorkspacePersona.allCases.count == 4)
         #expect(KeymapProfile.allCases.count == 4)
         #expect(CanvasPreset.allPresets.count == 7)
-        #expect(WorkspacePersona.developer.showsDevConsoleByDefault)
+
+        // Verify all 4 personas configure distinct UI capability matrices
+        #expect(WorkspacePersona.casual.usesSimplifiedTools)
         #expect(WorkspacePersona.casual.showsQuickMagicBar)
+        #expect(!WorkspacePersona.designer.usesSimplifiedTools)
+        #expect(WorkspacePersona.designer.showsProDesignDock)
+        #expect(WorkspacePersona.designer.showsHistoryPanelByDefault)
+        #expect(WorkspacePersona.editor.showsBroadcastScopesDock)
+        #expect(WorkspacePersona.editor.prefersAudioMixerByDefault)
+        #expect(WorkspacePersona.editor.defaultStudioMode == .video)
+        #expect(WorkspacePersona.developer.showsDevConsoleByDefault)
+        #expect(WorkspacePersona.developer.showsDevCodeInspector)
+
+        #expect(CasualStylePreset.allPresets.count == 6)
+        for style in CasualStylePreset.allPresets {
+            #expect(!style.adjustments.isNeutral)
+        }
     }
 }

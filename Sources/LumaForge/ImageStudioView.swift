@@ -10,13 +10,24 @@ struct ImageStudioView: View {
 
     var body: some View {
         HSplitView {
-            // Left: Compact Tool Strip + Layer Tree
+            // Left: Persona-Adaptive Tool Panel + Layer Tree
             VStack(spacing: 0) {
-                toolStrip
-                Divider()
-                layersPanel
+                if vm.persona.usesSimplifiedTools {
+                    CasualImageLeftPanel(vm: vm)
+                } else {
+                    toolStrip
+                    if vm.persona.showsProDesignDock {
+                        Divider()
+                        proDesignQuickStrip
+                    } else if vm.persona.showsDevCodeInspector {
+                        Divider()
+                        developerQuickStrip
+                    }
+                    Divider()
+                    layersPanel
+                }
             }
-            .frame(minWidth: 200, idealWidth: 235, maxWidth: 290)
+            .frame(minWidth: 200, idealWidth: 240, maxWidth: 295)
 
             // Center: Top Context Options Bar + Metal GPU Canvas + Rulers/Guides + Snap Guides + Draggable Before/After Wipe + Bottom Zoom Bar
             VStack(spacing: 0) {
@@ -33,6 +44,7 @@ struct ImageStudioView: View {
                             StudioPillButton(title: vm.l10n.t("ai.autoColor"), systemImage: "wand.and.rays", height: 24) { vm.runAIAutoColor() }
                             StudioPillButton(title: vm.l10n.t("action.visionCutout"), systemImage: "person.crop.rectangle", height: 24) { vm.applyVisionCutoutToSelectedLayer() }
                             StudioPillButton(title: vm.l10n.t("ai.smartReframe"), systemImage: "aspectratio", height: 24) { vm.runAISmartReframe() }
+                            StudioPillButton(title: vm.l10n.t("image.contentAwareFill"), systemImage: "wand.and.stars", height: 24) { vm.applyContentAwareFillToSelectedLayer() }
                             StudioPillButton(title: vm.l10n.t("action.addTextLayer"), systemImage: "textformat", height: 24) { vm.addTextLayer() }
                         }
                         .padding(.horizontal, 10)
@@ -401,7 +413,16 @@ struct ImageStudioView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     if let layer = vm.selectedLayer {
-                        layerInspector(layer: layer)
+                        if vm.persona.usesSimplifiedTools {
+                            CasualImageInspectorView(vm: vm, layer: layer)
+                        } else {
+                            if vm.persona.showsDevCodeInspector {
+                                DeveloperLayerSpecCard(vm: vm, layer: layer)
+                            } else if vm.persona.showsBroadcastScopesDock {
+                                editorScopesBanner
+                            }
+                            layerInspector(layer: layer)
+                        }
                     } else {
                         Text(vm.l10n.t("common.layers"))
                             .foregroundStyle(.secondary)
@@ -410,7 +431,7 @@ struct ImageStudioView: View {
                 }
                 .padding(12)
             }
-            .frame(minWidth: 260, idealWidth: 290, maxWidth: 350)
+            .frame(minWidth: 260, idealWidth: vm.persona.showsDevCodeInspector ? 320 : 290, maxWidth: 370)
         }
     }
 
@@ -900,7 +921,7 @@ struct ImageStudioView: View {
             onLoadLUT: { vm.importLUTForSelectedLayer() }
         )
 
-        InspectorCard(title: vm.l10n.t("tokens.section"), initiallyExpanded: false) {
+        InspectorCard(title: vm.l10n.t("tokens.section"), initiallyExpanded: vm.persona.showsProDesignDock) {
             HStack(spacing: 6) {
                 Button {
                     vm.toggleDesignTheme()
@@ -976,6 +997,7 @@ struct ImageStudioView: View {
                 .controlSize(.small)
             }
         }
+        .id("tokens-\(vm.persona.rawValue)")
 
         VisualEffectsSection(
             l10n: vm.l10n,
@@ -996,6 +1018,78 @@ struct ImageStudioView: View {
                     .controlSize(.small)
                 LabeledSliderRow(vm.l10n.t("mask.feather"), value: layerBinding.mask.feather, in: 0...60, defaultValue: 12, format: "%.0f")
             }
+        }
+    }
+
+    private var proDesignQuickStrip: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(vm.l10n.t("persona.designer.quickStrip"))
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(.blue)
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 5), GridItem(.flexible(), spacing: 5)], spacing: 5) {
+                Button(vm.l10n.t("action.importPSD")) { vm.importPSDPanel() }
+                    .controlSize(.mini)
+                    .frame(maxWidth: .infinity)
+                Button(vm.l10n.t("view.cmykProof")) { vm.showCMYKSoftProof.toggle() }
+                    .controlSize(.mini)
+                    .frame(maxWidth: .infinity)
+                Button(vm.l10n.t("design.createComponent")) { vm.createComponentFromSelectedLayer() }
+                    .controlSize(.mini)
+                    .frame(maxWidth: .infinity)
+                Button(vm.l10n.t("boolean.union")) { vm.applyVectorBoolean(.union) }
+                    .controlSize(.mini)
+                    .frame(maxWidth: .infinity)
+                    .disabled(vm.selectedLayerIDs.count < 2)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(Color.blue.opacity(0.06))
+    }
+
+    private var developerQuickStrip: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(vm.l10n.t("persona.developer"))
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(.green)
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 5), GridItem(.flexible(), spacing: 5)], spacing: 5) {
+                Button(vm.l10n.t("handoff.copySwiftUI")) { vm.copyLayerHandoffCode(swiftUI: true) }
+                    .controlSize(.mini)
+                    .frame(maxWidth: .infinity)
+                Button(vm.l10n.t("handoff.copyCSS")) { vm.copyLayerHandoffCode(swiftUI: false) }
+                    .controlSize(.mini)
+                    .frame(maxWidth: .infinity)
+                Button(vm.l10n.t("menu.plugins")) { vm.showPluginManager = true }
+                    .controlSize(.mini)
+                    .frame(maxWidth: .infinity)
+                Button(vm.l10n.t("dev.console")) { vm.showDevConsole.toggle() }
+                    .controlSize(.mini)
+                    .frame(maxWidth: .infinity)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(Color.green.opacity(0.06))
+    }
+
+    private var editorScopesBanner: some View {
+        InspectorCard(title: vm.l10n.t("persona.editor.scopesDock"), initiallyExpanded: true) {
+            ProVideoScopeView(
+                l10n: vm.l10n,
+                histogram: vm.rgbHistogram,
+                scopes: vm.videoScopes,
+                initialMode: 3
+            )
+            Button {
+                vm.sendActiveImageToVideoTimeline()
+            } label: {
+                Label(vm.l10n.t("action.sendImageToVideo"), systemImage: "film.stack")
+                    .font(.system(size: 11, weight: .semibold))
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.orange)
+            .controlSize(.small)
         }
     }
 
@@ -1570,6 +1664,301 @@ private struct CanvasGridOverlay: View {
                 path.addLine(to: CGPoint(x: size.width, y: y))
             }
             ctx.stroke(path, with: .color(.white.opacity(0.08)), lineWidth: 1)
+        }
+    }
+}
+
+private struct CasualImageLeftPanel: View {
+    @Bindable var vm: StudioViewModel
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(vm.l10n.t("persona.casual"))
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(.purple)
+
+                // 6 Essential Labeled Tool Cards
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
+                    casualToolButton(.select, icon: "cursorarrow", title: "V · Select")
+                    casualToolButton(.crop, icon: "crop", title: vm.l10n.t("tool.crop"))
+                    casualToolButton(.brush, icon: "paintbrush.pointed", title: vm.l10n.t("tool.brush"))
+                    casualToolButton(.eraser, icon: "eraser", title: vm.l10n.t("tool.eraser"))
+                    Button { vm.addTextLayer() } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "textformat")
+                            Text(vm.l10n.t("layer.kind.text")).lineLimit(1)
+                        }
+                        .font(.system(size: 11, weight: .medium))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 7)
+                        .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.07)))
+                    }
+                    .buttonStyle(.plain)
+
+                    Button { vm.addShapeLayer() } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "square.on.circle")
+                            Text(vm.l10n.t("layer.kind.shape")).lineLimit(1)
+                        }
+                        .font(.system(size: 11, weight: .medium))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 7)
+                        .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.07)))
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Divider()
+
+                // One-Click Curated Style Looks
+                Text(vm.l10n.t("persona.casual.styles"))
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(.secondary)
+
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
+                    ForEach(CasualStylePreset.allPresets) { preset in
+                        Button {
+                            vm.applyCasualStylePreset(preset)
+                        } label: {
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(casualHexColor(preset.previewHex))
+                                    .frame(width: 12, height: 12)
+                                Text(vm.l10n.t(preset.nameKey))
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .lineLimit(1)
+                                Spacer()
+                            }
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 6)
+                            .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.06)))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                Divider()
+
+                // Simplified Layers List
+                Text(vm.l10n.t("common.layers"))
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(.secondary)
+
+                if let doc = vm.activeImageDocument {
+                    ForEach(doc.layers.reversed()) { layer in
+                        HStack(spacing: 6) {
+                            Button {
+                                vm.mutateProject(actionKey: "common.layers") { proj in
+                                    let d = proj.imageDocuments.firstIndex(where: { $0.id == proj.activeImageDocID }) ?? 0
+                                    if let l = proj.imageDocuments[d].layers.firstIndex(where: { $0.id == layer.id }) {
+                                        proj.imageDocuments[d].layers[l].isVisible.toggle()
+                                    }
+                                }
+                            } label: {
+                                Image(systemName: layer.isVisible ? "eye" : "eye.slash")
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(layer.isVisible ? Color.accentColor : Color.secondary)
+                            }
+                            .buttonStyle(.plain)
+
+                            Text(layer.name)
+                                .font(.system(size: 11.5, weight: vm.selectedLayerID == layer.id ? .bold : .regular))
+                                .lineLimit(1)
+                            Spacer()
+                            Button {
+                                vm.selectedLayerID = layer.id
+                                vm.deleteSelectedLayer()
+                            } label: {
+                                Image(systemName: "trash")
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(vm.selectedLayerID == layer.id ? Color.purple.opacity(0.18) : Color.primary.opacity(0.04)))
+                        .onTapGesture {
+                            vm.selectedLayerID = layer.id
+                            vm.selectedLayerIDs = [layer.id]
+                        }
+                    }
+                }
+            }
+            .padding(10)
+        }
+    }
+
+    private func casualToolButton(_ tool: ImageTool, icon: String, title: String) -> some View {
+        let active = vm.activeImageTool == tool
+        return Button {
+            if tool == .crop {
+                vm.cropRect = Rect2D(x: 0.1, y: 0.1, width: 0.8, height: 0.8)
+            }
+            vm.activeImageTool = tool
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                Text(title).lineLimit(1)
+            }
+            .font(.system(size: 11, weight: .semibold))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 7)
+            .background(RoundedRectangle(cornerRadius: 7).fill(active ? Color.purple.opacity(0.24) : Color.primary.opacity(0.07)))
+            .overlay(RoundedRectangle(cornerRadius: 7).stroke(active ? Color.purple : Color.clear, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func casualHexColor(_ hex: String) -> Color {
+        let clean = hex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+        var val: UInt64 = 0
+        Scanner(string: clean).scanHexInt64(&val)
+        return Color(
+            red: Double((val >> 16) & 0xFF) / 255.0,
+            green: Double((val >> 8) & 0xFF) / 255.0,
+            blue: Double(val & 0xFF) / 255.0
+        )
+    }
+}
+
+private struct CasualImageInspectorView: View {
+    @Bindable var vm: StudioViewModel
+    let layer: ImageLayer
+
+    var body: some View {
+        let layerBinding = Binding<ImageLayer>(
+            get: { vm.selectedLayer ?? layer },
+            set: { updated in vm.updateSelectedLayer { $0 = updated } }
+        )
+
+        VStack(alignment: .leading, spacing: 10) {
+            InspectorCard(title: vm.l10n.t("persona.casual.quickAdjust")) {
+                LabeledSliderRow(vm.l10n.t("common.opacity"), value: layerBinding.opacity, in: 0...1, defaultValue: 1.0, format: "%.0f%%")
+                LabeledSliderRow(vm.l10n.t("color.exposure"), value: layerBinding.colorAdjustments.exposure, in: -2...2, defaultValue: 0)
+                LabeledSliderRow(vm.l10n.t("color.contrast"), value: layerBinding.colorAdjustments.contrast, in: 0.5...2.0, defaultValue: 1.0)
+                LabeledSliderRow(vm.l10n.t("color.saturation"), value: layerBinding.colorAdjustments.saturation, in: 0...2.0, defaultValue: 1.0)
+                LabeledSliderRow(vm.l10n.t("color.temperature"), value: layerBinding.colorAdjustments.temperature, in: -50...50, defaultValue: 0, format: "%.0f")
+                Button(vm.l10n.t("common.reset")) {
+                    vm.updateSelectedLayer { $0.colorAdjustments = .neutral }
+                }
+                .controlSize(.small)
+            }
+
+            if layer.kind == .text {
+                InspectorCard(title: vm.l10n.t("text.section")) {
+                    let tb = Binding<TextStyleSpec>(
+                        get: { layerBinding.wrappedValue.textSpec ?? TextStyleSpec() },
+                        set: { layerBinding.wrappedValue.textSpec = $0 }
+                    )
+                    TextField(vm.l10n.t("text.content"), text: tb.text)
+                        .textFieldStyle(.roundedBorder)
+                    LabeledSliderRow(vm.l10n.t("text.size"), value: tb.fontSize, in: 14...240, defaultValue: 72, format: "%.0f px")
+                }
+            } else if layer.kind == .shape {
+                InspectorCard(title: vm.l10n.t("shape.section")) {
+                    let sb = Binding<ShapeSpec>(
+                        get: { layerBinding.wrappedValue.shapeSpec ?? ShapeSpec() },
+                        set: { layerBinding.wrappedValue.shapeSpec = $0 }
+                    )
+                    LabeledSliderRow(vm.l10n.t("shape.width"), value: sb.width, in: 20...1800, format: "%.0f")
+                    LabeledSliderRow(vm.l10n.t("shape.height"), value: sb.height, in: 20...1800, format: "%.0f")
+                    LabeledSliderRow(vm.l10n.t("shape.cornerRadius"), value: sb.cornerRadius, in: 0...200, defaultValue: 24, format: "%.0f")
+                }
+            }
+
+            InspectorCard(title: vm.l10n.t("ai.smartReframe")) {
+                HStack(spacing: 6) {
+                    ForEach(["hd16x9", "vertical9x16", "social3x4", "square1x1"], id: \.self) { pid in
+                        if let preset = CanvasPreset.preset(id: pid) {
+                            Button(preset.aspectLabel) { vm.applyCanvasPreset(preset) }
+                                .controlSize(.small)
+                        }
+                    }
+                }
+                Button {
+                    vm.sendActiveImageToVideoTimeline()
+                } label: {
+                    Label(vm.l10n.t("action.sendImageToVideo"), systemImage: "film.stack")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.purple)
+                .controlSize(.small)
+            }
+        }
+    }
+}
+
+private struct DeveloperLayerSpecCard: View {
+    @Bindable var vm: StudioViewModel
+    let layer: ImageLayer
+    @State private var codeTab: Int = 0 // 0=SwiftUI, 1=CSS, 2=JSON
+
+    private var codeSnippet: String {
+        switch codeTab {
+        case 0:
+            return DesignHandoffGenerator.swiftUISnippet(for: layer)
+        case 1:
+            return DesignHandoffGenerator.cssSnippet(for: layer)
+        default:
+            let enc = JSONEncoder()
+            enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+            if let data = try? enc.encode(layer), let str = String(data: data, encoding: .utf8) {
+                return str
+            }
+            return "{}"
+        }
+    }
+
+    var body: some View {
+        InspectorCard(title: vm.l10n.t("persona.developer.devModeSpec"), initiallyExpanded: true) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(String(format: "x: %.0f  y: %.0f  scale: %.2f×%.2f  rot: %.1f°", layer.transform.x, layer.transform.y, layer.transform.scaleX, layer.transform.scaleY, layer.transform.rotationZ))
+                    .font(.system(size: 10.5, design: .monospaced))
+                Text("opacity: \(String(format: "%.2f", layer.opacity)) · blend: \(layer.blendMode.rawValue) · fx: \(layer.effects.count)")
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(.secondary)
+            }
+
+            Picker("", selection: $codeTab) {
+                Text("SwiftUI").tag(0)
+                Text("CSS").tag(1)
+                Text("JSON").tag(2)
+            }
+            .pickerStyle(.segmented)
+            .controlSize(.mini)
+
+            ScrollView {
+                Text(codeSnippet)
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+                    .padding(6)
+            }
+            .frame(height: 118)
+            .background(RoundedRectangle(cornerRadius: 6).fill(Color.black.opacity(0.35)))
+
+            HStack(spacing: 6) {
+                Button(vm.l10n.t("handoff.copySwiftUI")) {
+                    vm.copyLayerHandoffCode(swiftUI: true)
+                }
+                .controlSize(.mini)
+                Button(vm.l10n.t("handoff.copyCSS")) {
+                    vm.copyLayerHandoffCode(swiftUI: false)
+                }
+                .controlSize(.mini)
+                Spacer()
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(codeSnippet, forType: .string)
+                    vm.statusMessage = "Snippet copied"
+                } label: {
+                    Image(systemName: "doc.on.doc")
+                }
+                .controlSize(.mini)
+            }
         }
     }
 }
