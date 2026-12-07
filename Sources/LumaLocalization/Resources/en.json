@@ -330,5 +330,28 @@
   "dev.compileApply": "Compile & Apply to Layer",
 
   "templates.title": "Quick Templates & Modes",
-  "templates.subtitle": "Start fast with a tailored layout, aspect ratio, and starter kit"
+  "templates.subtitle": "Start fast with a tailored layout, aspect ratio, and starter kit",
+
+  "action.showShortcuts": "Keyboard Shortcuts…",
+  "scope.histogram": "RGB Histogram",
+  "scope.toneCurve": "Tone Curve",
+  "effectCat.blurSharpen": "Blur & Sharpen",
+  "effectCat.lightStyle": "Light & Style",
+  "effectCat.keying": "Keying & Composite",
+  "effectCat.lensDistort": "Lens & Distortion",
+  "effectCat.layerStyle": "Layer Styles",
+  "effectCat.plugin": "Shader Plugins",
+  "shape.section": "Shape Properties",
+  "shape.fill": "Fill Color",
+  "shape.gradient": "Use Gradient",
+  "shape.secondary": "Gradient End",
+  "shape.stroke": "Stroke Color",
+  "shape.strokeWidth": "Stroke Width",
+  "shape.cornerRadius": "Corner Radius",
+  "canvas.checkerboard": "Alpha Grid",
+  "video.snap": "Magnetic Snap",
+  "video.addMarker": "Add Marker",
+  "video.rippleDelete": "Ripple Delete",
+  "shortcuts.title": "Keyboard Shortcuts",
+  "shortcuts.doubleClickReset": "Tip: Double-click any slider label to reset to default."
 }

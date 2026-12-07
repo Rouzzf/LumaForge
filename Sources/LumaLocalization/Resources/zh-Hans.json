@@ -330,5 +330,28 @@
   "dev.compileApply": "编译并应用到当前图层",
 
   "templates.title": "快速模板与创作模式",
-  "templates.subtitle": "选择适合你的画幅比例、工作流模式与开箱模板"
+  "templates.subtitle": "选择适合你的画幅比例、工作流模式与开箱模板",
+
+  "action.showShortcuts": "快捷键速查表…",
+  "scope.histogram": "RGB 直方图",
+  "scope.toneCurve": "色调曲线",
+  "effectCat.blurSharpen": "模糊与锐化",
+  "effectCat.lightStyle": "光效与风格",
+  "effectCat.keying": "抠像与合成",
+  "effectCat.lensDistort": "镜头与变形",
+  "effectCat.layerStyle": "图层样式",
+  "effectCat.plugin": "着色器插件",
+  "shape.section": "形状属性",
+  "shape.fill": "填充颜色",
+  "shape.gradient": "启用渐变",
+  "shape.secondary": "渐变终点色",
+  "shape.stroke": "描边颜色",
+  "shape.strokeWidth": "描边宽度",
+  "shape.cornerRadius": "圆角半径",
+  "canvas.checkerboard": "透明棋盘格",
+  "video.snap": "磁性吸附",
+  "video.addMarker": "添加标记",
+  "video.rippleDelete": "波纹删除",
+  "shortcuts.title": "快捷键速查表",
+  "shortcuts.doubleClickReset": "提示：双击任意滑块标签即可重置为默认值。"
 }

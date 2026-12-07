@@ -7,13 +7,20 @@ import SwiftUI
 
 struct MetalCanvasView: NSViewRepresentable {
     var ciImage: CIImage
+    var beforeImage: CIImage? = nil
+    var splitRatio: Double = 0.5
+    var showCheckerboard: Bool = true
     var zoom: Double
     var pan: CGSize
     var renderVersion: Int
+    var onZoomDelta: ((Double) -> Void)? = nil
+    var onPanDelta: ((CGSize) -> Void)? = nil
+    var onDragBegin: (() -> Void)? = nil
     var onDragDelta: (CGSize) -> Void
+    var onDragEnd: (() -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(onDragDelta: onDragDelta)
+        Coordinator()
     }
 
     func makeNSView(context: Context) -> InteractiveMTKView {
@@ -25,50 +32,105 @@ struct MetalCanvasView: NSViewRepresentable {
         mtk.colorPixelFormat = .bgra8Unorm
         mtk.clearColor = MTLClearColor(red: 0.09, green: 0.10, blue: 0.12, alpha: 1.0)
         mtk.delegate = context.coordinator
-        mtk.onDragDelta = onDragDelta
-        context.coordinator.update(image: ciImage, zoom: zoom, pan: pan)
+        wireCallbacks(mtk, coordinator: context.coordinator)
         return mtk
     }
 
     func updateNSView(_ nsView: InteractiveMTKView, context: Context) {
-        nsView.onDragDelta = onDragDelta
-        context.coordinator.update(image: ciImage, zoom: zoom, pan: pan)
+        wireCallbacks(nsView, coordinator: context.coordinator)
         nsView.needsDisplay = true
     }
 
+    private func wireCallbacks(_ nsView: InteractiveMTKView, coordinator: Coordinator) {
+        nsView.onZoomDelta = onZoomDelta
+        nsView.onPanDelta = onPanDelta
+        nsView.onDragBegin = onDragBegin
+        nsView.onDragDelta = onDragDelta
+        nsView.onDragEnd = onDragEnd
+        coordinator.update(
+            image: ciImage,
+            beforeImage: beforeImage,
+            splitRatio: splitRatio,
+            showCheckerboard: showCheckerboard,
+            zoom: zoom,
+            pan: pan
+        )
+    }
+
     final class InteractiveMTKView: MTKView {
+        var onZoomDelta: ((Double) -> Void)?
+        var onPanDelta: ((CGSize) -> Void)?
+        var onDragBegin: (() -> Void)?
         var onDragDelta: ((CGSize) -> Void)?
+        var onDragEnd: (() -> Void)?
+
         private var lastPoint: NSPoint?
+        private var isPanning = false
+
+        override var acceptsFirstResponder: Bool { true }
 
         override func mouseDown(with event: NSEvent) {
             lastPoint = convert(event.locationInWindow, from: nil)
+            isPanning = event.modifierFlags.contains(.option) || event.buttonNumber == 2
+            if !isPanning {
+                onDragBegin?()
+            }
         }
 
         override func mouseDragged(with event: NSEvent) {
             let cur = convert(event.locationInWindow, from: nil)
             if let prev = lastPoint {
-                onDragDelta?(CGSize(width: cur.x - prev.x, height: cur.y - prev.y))
+                let delta = CGSize(width: cur.x - prev.x, height: cur.y - prev.y)
+                if isPanning {
+                    onPanDelta?(delta)
+                } else {
+                    onDragDelta?(delta)
+                }
             }
             lastPoint = cur
         }
 
         override func mouseUp(with event: NSEvent) {
+            if !isPanning {
+                onDragEnd?()
+            }
             lastPoint = nil
+            isPanning = false
+        }
+
+        override func scrollWheel(with event: NSEvent) {
+            if event.modifierFlags.contains(.command) || event.modifierFlags.contains(.option) {
+                onZoomDelta?(Double(event.scrollingDeltaY) * 0.008)
+            } else {
+                onPanDelta?(CGSize(width: event.scrollingDeltaX, height: -event.scrollingDeltaY))
+            }
+        }
+
+        override func magnify(with event: NSEvent) {
+            onZoomDelta?(Double(event.magnification))
         }
     }
 
     final class Coordinator: NSObject, MTKViewDelegate {
         private var currentImage: CIImage?
+        private var beforeImage: CIImage?
+        private var splitRatio: Double = 0.5
+        private var showCheckerboard: Bool = true
         private var zoom: Double = 1.0
         private var pan: CGSize = .zero
-        private let onDragDelta: (CGSize) -> Void
 
-        init(onDragDelta: @escaping (CGSize) -> Void) {
-            self.onDragDelta = onDragDelta
-        }
-
-        func update(image: CIImage, zoom: Double, pan: CGSize) {
+        func update(
+            image: CIImage,
+            beforeImage: CIImage?,
+            splitRatio: Double,
+            showCheckerboard: Bool,
+            zoom: Double,
+            pan: CGSize
+        ) {
             self.currentImage = image
+            self.beforeImage = beforeImage
+            self.splitRatio = splitRatio
+            self.showCheckerboard = showCheckerboard
             self.zoom = zoom
             self.pan = pan
         }
@@ -86,15 +148,29 @@ struct MetalCanvasView: NSViewRepresentable {
             let viewH = CGFloat(drawable.texture.height)
             let targetExtent = CGRect(x: 0, y: 0, width: viewW, height: viewH)
 
+            var composedDoc = img
+            if let beforeImg = beforeImage {
+                let clamped = max(0.02, min(0.98, splitRatio))
+                let splitW = img.extent.width * clamped
+                let leftRect = CGRect(x: img.extent.minX, y: img.extent.minY, width: splitW, height: img.extent.height)
+                let leftCrop = beforeImg.cropped(to: leftRect)
+                composedDoc = leftCrop.composited(over: img).cropped(to: img.extent)
+            }
+
+            if showCheckerboard {
+                let checker = RenderEngine.shared.makeCheckerboard(extent: composedDoc.extent, tileSize: 22)
+                composedDoc = composedDoc.composited(over: checker).cropped(to: composedDoc.extent)
+            }
+
             // Fit document inside MTKView with zoom & pan
-            let src = img.extent
-            let baseScale = min(viewW / max(1, src.width), viewH / max(1, src.height)) * 0.92 * zoom
+            let src = composedDoc.extent
+            let baseScale = min(viewW / max(1, src.width), viewH / max(1, src.height)) * 0.90 * zoom
             let drawW = src.width * baseScale
             let drawH = src.height * baseScale
             let dx = (viewW - drawW) * 0.5 + pan.width * view.windowBackingScale
             let dy = (viewH - drawH) * 0.5 - pan.height * view.windowBackingScale
 
-            let transformed = img
+            let transformed = composedDoc
                 .transformed(by: CGAffineTransform(translationX: -src.minX, y: -src.minY))
                 .transformed(by: CGAffineTransform(scaleX: baseScale, y: baseScale))
                 .transformed(by: CGAffineTransform(translationX: dx, y: dy))

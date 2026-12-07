@@ -8,6 +8,27 @@ import LumaCore
 @preconcurrency import Metal
 import UniformTypeIdentifiers
 
+public struct RGBHistogramData: Equatable, Sendable {
+    public let red: [Float]
+    public let green: [Float]
+    public let blue: [Float]
+    public let luma: [Float]
+
+    public init(red: [Float], green: [Float], blue: [Float], luma: [Float]) {
+        self.red = red
+        self.green = green
+        self.blue = blue
+        self.luma = luma
+    }
+
+    public static let empty = RGBHistogramData(
+        red: [Float](repeating: 0, count: 64),
+        green: [Float](repeating: 0, count: 64),
+        blue: [Float](repeating: 0, count: 64),
+        luma: [Float](repeating: 0, count: 64)
+    )
+}
+
 public enum ImageExportFormat: String, CaseIterable, Sendable, Identifiable {
     case png
     case jpeg
@@ -186,6 +207,72 @@ public final class RenderEngine: @unchecked Sendable {
         guard CGImageDestinationFinalize(dest) else {
             throw NSError(domain: "LumaRender", code: 12, userInfo: [NSLocalizedDescriptionKey: "Failed to finalize image file"])
         }
+    }
+
+    /// Generates a normalized 64-bin RGB + Luminance histogram for real-time color scopes.
+    public func computeHistogram(for image: CIImage, bins: Int = 64) -> RGBHistogramData {
+        let extent = image.extent
+        guard !extent.isInfinite, extent.width >= 1, extent.height >= 1 else {
+            return .empty
+        }
+
+        // Fast GPU downsample to 96x96 then read RGBA8 pixels deterministically
+        let sampleSize = 96
+        let sx = CGFloat(sampleSize) / max(1, extent.width)
+        let sy = CGFloat(sampleSize) / max(1, extent.height)
+        let downsampled = image
+            .transformed(by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY))
+            .transformed(by: CGAffineTransform(scaleX: sx, y: sy))
+
+        var pixels = [UInt8](repeating: 0, count: sampleSize * sampleSize * 4)
+        let cs = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        ciContext.render(
+            downsampled,
+            toBitmap: &pixels,
+            rowBytes: sampleSize * 4,
+            bounds: CGRect(x: 0, y: 0, width: sampleSize, height: sampleSize),
+            format: .RGBA8,
+            colorSpace: cs
+        )
+
+        var rBins = [Float](repeating: 0, count: bins)
+        var gBins = [Float](repeating: 0, count: bins)
+        var bBins = [Float](repeating: 0, count: bins)
+        var lBins = [Float](repeating: 0, count: bins)
+        let scale = Float(bins - 1) / 255.0
+
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            let r = Int((Float(pixels[i]) * scale).rounded())
+            let g = Int((Float(pixels[i + 1]) * scale).rounded())
+            let b = Int((Float(pixels[i + 2]) * scale).rounded())
+            let lumaF = 0.2126 * Float(pixels[i]) + 0.7152 * Float(pixels[i + 1]) + 0.0722 * Float(pixels[i + 2])
+            let l = Int((lumaF * scale).rounded())
+            rBins[max(0, min(bins - 1, r))] += 1
+            gBins[max(0, min(bins - 1, g))] += 1
+            bBins[max(0, min(bins - 1, b))] += 1
+            lBins[max(0, min(bins - 1, l))] += 1
+        }
+
+        let maxVal = max(
+            1.0,
+            max(rBins.max() ?? 1, max(gBins.max() ?? 1, max(bBins.max() ?? 1, lBins.max() ?? 1)))
+        )
+        return RGBHistogramData(
+            red: rBins.map { $0 / maxVal },
+            green: gBins.map { $0 / maxVal },
+            blue: bBins.map { $0 / maxVal },
+            luma: lBins.map { $0 / maxVal }
+        )
+    }
+
+    public func makeCheckerboard(extent: CGRect, tileSize: CGFloat = 18) -> CIImage {
+        let f = CIFilter.checkerboardGenerator()
+        f.center = CGPoint(x: 0, y: 0)
+        f.color0 = CIColor(red: 0.16, green: 0.17, blue: 0.20, alpha: 1)
+        f.color1 = CIColor(red: 0.22, green: 0.23, blue: 0.27, alpha: 1)
+        f.width = Float(tileSize)
+        f.sharpness = 1.0
+        return (f.outputImage ?? CIImage(color: .gray)).cropped(to: extent)
     }
 
     // MARK: - Layer Content Renderers

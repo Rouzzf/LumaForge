@@ -185,6 +185,11 @@ struct TopStudioBar: View {
                 }
                 .help(vm.l10n.t("menu.plugins"))
 
+                Button { vm.showShortcutsSheet = true } label: {
+                    Image(systemName: "keyboard")
+                }
+                .help("\(vm.l10n.t("action.showShortcuts")) (⌘/)")
+
                 Button { vm.showExportSheet = true } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "square.and.arrow.up")

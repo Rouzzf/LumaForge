@@ -43,6 +43,7 @@ public final class StudioViewModel {
     public var showTemplateSheet = false
     public var showBeforeAfter = false
     public var showDevConsole = false
+    public var showShortcutsSheet = false
     public var statusMessage: String = ""
 
     // AI Copilot State
@@ -56,6 +57,11 @@ public final class StudioViewModel {
     public var canvasZoom: Double = 1.0
     public var canvasPan: CGSize = .zero
     public var showCanvasGrid: Bool = false
+    public var showCheckerboard: Bool = true
+    public var beforeAfterSplitRatio: Double = 0.5
+    public var snapGuideX: Bool = false
+    public var snapGuideY: Bool = false
+    public var rgbHistogram: RGBHistogramData = .empty
     public var imageRenderVersion: Int = 0
 
     // Audio Studio State
@@ -69,6 +75,7 @@ public final class StudioViewModel {
     public var selectedVideoClipID: UUID?
     public var videoPlayhead: Double = 0
     public var isVideoPlaying: Bool = false
+    public var isSnappingEnabled: Bool = true
     public var videoPreviewImage: CGImage?
     public var timelineZoom: Double = 70.0 // pixels per second
 
@@ -86,6 +93,7 @@ public final class StudioViewModel {
         self.pluginManager.reloadAll(projectURL: nil, renderEngine: renderEngine, localization: l10n)
         refreshVideoPreview()
         refreshAudioWaveforms()
+        refreshHistogram()
     }
 
     // MARK: - Active Document Accessors
@@ -130,6 +138,30 @@ public final class StudioViewModel {
         project = updated
         imageRenderVersion += 1
         refreshVideoPreview()
+        refreshHistogram()
+    }
+
+    public func beginInteractiveEdit(actionKey: String) {
+        history.beginTransaction(actionNameKey: actionKey, snapshot: project)
+    }
+
+    public func mutateWithoutRecording(_ mutation: (inout LumaProject) -> Void) {
+        var updated = project
+        mutation(&updated)
+        project = updated
+        imageRenderVersion += 1
+        refreshVideoPreview()
+    }
+
+    public func commitInteractiveEdit() {
+        history.commitTransaction(finalSnapshot: project)
+        refreshHistogram()
+    }
+
+    public func refreshHistogram() {
+        guard let doc = activeImageDocument else { return }
+        let ci = renderEngine.render(document: doc, project: project, packageURL: packageURL, time: videoPlayhead)
+        rgbHistogram = renderEngine.computeHistogram(for: ci)
     }
 
     public func undo() {
@@ -138,6 +170,7 @@ public final class StudioViewModel {
             imageRenderVersion += 1
             refreshVideoPreview()
             refreshAudioWaveforms()
+            refreshHistogram()
         }
     }
 
@@ -147,6 +180,7 @@ public final class StudioViewModel {
             imageRenderVersion += 1
             refreshVideoPreview()
             refreshAudioWaveforms()
+            refreshHistogram()
         }
     }
 
@@ -849,7 +883,324 @@ public final class StudioViewModel {
         case "persona.designer": applyPersona(.designer)
         case "persona.editor": applyPersona(.editor)
         case "persona.developer": applyPersona(.developer)
+        case "app.showShortcuts": showShortcutsSheet.toggle()
+        case "edit.duplicate":
+            if project.activeMode == .image {
+                duplicateSelectedLayer()
+            } else if project.activeMode == .video {
+                duplicateSelectedVideoClip()
+            } else if let t = selectedAudioTrack {
+                duplicateAudioTrack(id: t.id)
+            }
+        case "video.toggleSnap": isSnappingEnabled.toggle()
+        case "video.addMarker": addMarkerAtPlayhead()
         default: break
+        }
+    }
+
+    // MARK: - Pro Layer, Audio & Timeline Manipulation
+
+    public func duplicateSelectedLayer() {
+        guard let layer = selectedLayer else { return }
+        var copy = layer
+        copy.id = UUID()
+        copy.name = "\(layer.name) Copy"
+        copy.transform.x += 24
+        copy.transform.y -= 24
+        mutateProject(actionKey: "common.duplicate") { proj in
+            let docIdx = proj.imageDocuments.firstIndex(where: { $0.id == proj.activeImageDocID }) ?? 0
+            proj.imageDocuments[docIdx].layers.append(copy)
+        }
+        selectedLayerID = copy.id
+    }
+
+    public func dragSelectedLayer(deltaCanvas: CGSize) {
+        guard let id = selectedLayerID else { return }
+        mutateWithoutRecording { proj in
+            let docIdx = proj.imageDocuments.firstIndex(where: { $0.id == proj.activeImageDocID }) ?? 0
+            guard docIdx < proj.imageDocuments.count,
+                  let lIdx = proj.imageDocuments[docIdx].layers.firstIndex(where: { $0.id == id }) else { return }
+            if proj.imageDocuments[docIdx].layers[lIdx].isLocked { return }
+
+            var nx = proj.imageDocuments[docIdx].layers[lIdx].transform.x + deltaCanvas.width
+            var ny = proj.imageDocuments[docIdx].layers[lIdx].transform.y - deltaCanvas.height
+            let snapThresh = 10.0
+            if abs(nx) < snapThresh { nx = 0; snapGuideX = true } else { snapGuideX = false }
+            if abs(ny) < snapThresh { ny = 0; snapGuideY = true } else { snapGuideY = false }
+            proj.imageDocuments[docIdx].layers[lIdx].transform.x = nx
+            proj.imageDocuments[docIdx].layers[lIdx].transform.y = ny
+        }
+    }
+
+    public func clearCanvasSnapGuides() {
+        snapGuideX = false
+        snapGuideY = false
+    }
+
+    public func moveVideoClip(clipID: UUID, toStartTime newStart: Double) {
+        guard let doc = activeVideoDocument else { return }
+        let candidates = TimelineMath.snapTargets(in: doc, excludingClipID: clipID, playhead: videoPlayhead)
+        mutateWithoutRecording { proj in
+            let docIdx = proj.videoDocuments.firstIndex(where: { $0.id == proj.activeVideoDocID }) ?? 0
+            for tIdx in proj.videoDocuments[docIdx].tracks.indices where !proj.videoDocuments[docIdx].tracks[tIdx].isLocked {
+                if let cIdx = proj.videoDocuments[docIdx].tracks[tIdx].clips.firstIndex(where: { $0.id == clipID }) {
+                    TimelineMath.moveClip(
+                        &proj.videoDocuments[docIdx].tracks[tIdx].clips[cIdx],
+                        toStartTime: newStart,
+                        snapCandidates: candidates,
+                        snappingEnabled: isSnappingEnabled
+                    )
+                    return
+                }
+            }
+        }
+    }
+
+    public func trimVideoClip(clipID: UUID, leadingDelta: Double, trailingDelta: Double) {
+        mutateWithoutRecording { proj in
+            let docIdx = proj.videoDocuments.firstIndex(where: { $0.id == proj.activeVideoDocID }) ?? 0
+            for tIdx in proj.videoDocuments[docIdx].tracks.indices where !proj.videoDocuments[docIdx].tracks[tIdx].isLocked {
+                if let cIdx = proj.videoDocuments[docIdx].tracks[tIdx].clips.firstIndex(where: { $0.id == clipID }) {
+                    if abs(leadingDelta) > 0.0001 {
+                        TimelineMath.trimLeading(&proj.videoDocuments[docIdx].tracks[tIdx].clips[cIdx], deltaSeconds: leadingDelta)
+                    }
+                    if abs(trailingDelta) > 0.0001 {
+                        TimelineMath.trimTrailing(&proj.videoDocuments[docIdx].tracks[tIdx].clips[cIdx], deltaSeconds: trailingDelta)
+                    }
+                    return
+                }
+            }
+        }
+    }
+
+    public func duplicateSelectedVideoClip() {
+        guard let clipID = selectedVideoClipID, let clip = selectedVideoClip else { return }
+        var copy = clip
+        copy.id = UUID()
+        copy.name = "\(clip.name) Copy"
+        copy.startTime = clip.startTime + clip.duration
+        mutateProject(actionKey: "common.duplicate") { proj in
+            let docIdx = proj.videoDocuments.firstIndex(where: { $0.id == proj.activeVideoDocID }) ?? 0
+            for tIdx in proj.videoDocuments[docIdx].tracks.indices {
+                if proj.videoDocuments[docIdx].tracks[tIdx].clips.contains(where: { $0.id == clipID }) {
+                    proj.videoDocuments[docIdx].tracks[tIdx].clips.append(copy)
+                    break
+                }
+            }
+        }
+        selectedVideoClipID = copy.id
+    }
+
+    public func deleteSelectedVideoClip(ripple: Bool) {
+        guard let clipID = selectedVideoClipID else { return }
+        mutateProject(actionKey: ripple ? "video.rippleDelete" : "common.delete") { proj in
+            let docIdx = proj.videoDocuments.firstIndex(where: { $0.id == proj.activeVideoDocID }) ?? 0
+            for tIdx in proj.videoDocuments[docIdx].tracks.indices {
+                if ripple {
+                    if TimelineMath.rippleDeleteClip(id: clipID, in: &proj.videoDocuments[docIdx].tracks[tIdx]) {
+                        break
+                    }
+                } else {
+                    proj.videoDocuments[docIdx].tracks[tIdx].clips.removeAll { $0.id == clipID }
+                }
+            }
+        }
+        selectedVideoClipID = activeVideoDocument?.tracks.first?.clips.first?.id
+    }
+
+    public func addVideoTrack(kind: TimelineTrackKind) {
+        let count = (activeVideoDocument?.tracks.count ?? 0) + 1
+        let track = TimelineTrack(name: "\(kind.rawValue.prefix(1).uppercased())\(count) · \(kind.rawValue.capitalized)", kind: kind)
+        mutateProject(actionKey: "common.tracks") { proj in
+            let docIdx = proj.videoDocuments.firstIndex(where: { $0.id == proj.activeVideoDocID }) ?? 0
+            proj.videoDocuments[docIdx].tracks.append(track)
+        }
+    }
+
+    public func jumpToMarker(next: Bool) {
+        let markers = (project.activeMode == .audio ? activeAudioDocument?.markers : activeVideoDocument?.markers) ?? []
+        let sorted = markers.map(\.time).sorted()
+        guard !sorted.isEmpty else { return }
+        let cur = project.activeMode == .audio ? audioPlayhead : videoPlayhead
+        let target: Double? = next
+            ? sorted.first(where: { $0 > cur + 0.05 }) ?? sorted.first
+            : sorted.last(where: { $0 < cur - 0.05 }) ?? sorted.last
+        if let target {
+            if project.activeMode == .audio { audioPlayhead = target } else { scrubVideo(to: target) }
+        }
+    }
+
+    public func duplicateAudioTrack(id: UUID) {
+        guard let track = activeAudioDocument?.tracks.first(where: { $0.id == id }) else { return }
+        var copy = track
+        copy.id = UUID()
+        copy.name = "\(track.name) Copy"
+        mutateProject(actionKey: "common.duplicate") { proj in
+            let idx = proj.audioDocuments.firstIndex(where: { $0.id == proj.activeAudioDocID }) ?? 0
+            proj.audioDocuments[idx].tracks.append(copy)
+        }
+        selectedAudioTrackID = copy.id
+        refreshAudioWaveforms()
+    }
+
+    public func deleteAudioTrack(id: UUID) {
+        mutateProject(actionKey: "common.delete") { proj in
+            let idx = proj.audioDocuments.firstIndex(where: { $0.id == proj.activeAudioDocID }) ?? 0
+            proj.audioDocuments[idx].tracks.removeAll { $0.id == id }
+        }
+        selectedAudioTrackID = activeAudioDocument?.tracks.first?.id
+        refreshAudioWaveforms()
+    }
+
+    public func clearMIDINotes(trackID: UUID) {
+        mutateProject(actionKey: "common.reset") { proj in
+            let dIdx = proj.audioDocuments.firstIndex(where: { $0.id == proj.activeAudioDocID }) ?? 0
+            if let tIdx = proj.audioDocuments[dIdx].tracks.firstIndex(where: { $0.id == trackID }) {
+                proj.audioDocuments[dIdx].tracks[tIdx].midiNotes.removeAll()
+            }
+        }
+        refreshAudioWaveforms()
+    }
+
+    public func auditionMIDINote(pitch: Int, preset: InstrumentPreset) {
+        let tempDoc = AudioDocument(
+            name: "Audition",
+            sampleRate: 48000,
+            bpm: 120,
+            tracks: [
+                AudioTrack(
+                    name: "Note",
+                    kind: .midi,
+                    volume: 0.75,
+                    midiNotes: [MIDINote(pitch: pitch, startBeat: 0, durationBeats: 0.5, velocity: 105)],
+                    instrumentPreset: preset
+                )
+            ]
+        )
+        audioEngine.play(document: tempDoc, project: nil, packageURL: nil, fromSeconds: 0)
+    }
+
+    public func handleDroppedURLs(_ urls: [URL]) {
+        for rawURL in urls {
+            let route = MediaFileRouter.classify(url: rawURL)
+            switch route {
+            case .lumaProject:
+                if let loaded = try? ProjectPackageStore().load(from: rawURL) {
+                    stopAllPlayback()
+                    history.clear()
+                    project = loaded
+                    packageURL = rawURL
+                    selectedLayerID = loaded.imageDocuments.first?.layers.last?.id
+                    selectedAudioTrackID = loaded.audioDocuments.first?.tracks.first?.id
+                    selectedVideoClipID = loaded.videoDocuments.first?.tracks.first?.clips.first?.id
+                    imageRenderVersion += 1
+                    refreshVideoPreview()
+                    refreshAudioWaveforms()
+                    refreshHistogram()
+                }
+            case .image, .rawImage:
+                if let pkg = try? ensureTemporaryPackageIfNeeded(),
+                   let entry = try? ProjectPackageStore().importAsset(from: rawURL, mediaKind: route == .rawImage ? .rawImage : .image, into: pkg) {
+                    let layer = ImageLayer(
+                        name: rawURL.deletingPathExtension().lastPathComponent,
+                        kind: route == .rawImage ? .rawImage : .raster,
+                        assetID: entry.id,
+                        rawSettings: route == .rawImage ? RAWDevelopSettings() : nil
+                    )
+                    mutateProject(actionKey: "action.importImage") { proj in
+                        proj.assets.append(entry)
+                        let dIdx = proj.imageDocuments.firstIndex(where: { $0.id == proj.activeImageDocID }) ?? 0
+                        proj.imageDocuments[dIdx].layers.append(layer)
+                    }
+                    selectedLayerID = layer.id
+                }
+            case .model3D:
+                if let pkg = try? ensureTemporaryPackageIfNeeded(),
+                   let entry = try? ProjectPackageStore().importAsset(from: rawURL, mediaKind: .model3D, into: pkg) {
+                    let layer = ImageLayer(
+                        name: rawURL.deletingPathExtension().lastPathComponent,
+                        kind: .model3D,
+                        model3DSpec: Model3DSpec(primitive: .externalAsset, assetID: entry.id)
+                    )
+                    mutateProject(actionKey: "action.import3D") { proj in
+                        proj.assets.append(entry)
+                        let dIdx = proj.imageDocuments.firstIndex(where: { $0.id == proj.activeImageDocID }) ?? 0
+                        proj.imageDocuments[dIdx].layers.append(layer)
+                    }
+                    selectedLayerID = layer.id
+                }
+            case .lut:
+                if let layerID = selectedLayerID,
+                   let pkg = try? ensureTemporaryPackageIfNeeded(),
+                   let entry = try? ProjectPackageStore().importAsset(from: rawURL, mediaKind: .lut, into: pkg) {
+                    mutateProject(actionKey: "color.importLUT") { proj in
+                        proj.assets.append(entry)
+                        updateLayerInProject(&proj, layerID: layerID) { layer in
+                            layer.colorAdjustments.lutAssetID = entry.id
+                            layer.colorAdjustments.lutIntensity = 0.85
+                        }
+                    }
+                }
+            case .midi:
+                if let notes = try? MIDIFileCodec.importSMF(from: rawURL) {
+                    let track = AudioTrack(name: rawURL.deletingPathExtension().lastPathComponent, kind: .midi, midiNotes: notes, instrumentPreset: .piano)
+                    mutateProject(actionKey: "action.addMIDITrack") { proj in
+                        let aIdx = proj.audioDocuments.firstIndex(where: { $0.id == proj.activeAudioDocID }) ?? 0
+                        proj.audioDocuments[aIdx].tracks.append(track)
+                    }
+                    selectedAudioTrackID = track.id
+                    refreshAudioWaveforms()
+                }
+            case .subtitle:
+                if let content = try? String(contentsOf: rawURL, encoding: .utf8) {
+                    let parsed = rawURL.pathExtension.lowercased() == "vtt" ? SubtitleCodec.parseVTT(content) : SubtitleCodec.parseSRT(content)
+                    mutateProject(actionKey: "video.importSRT") { proj in
+                        let vIdx = proj.videoDocuments.firstIndex(where: { $0.id == proj.activeVideoDocID }) ?? 0
+                        proj.videoDocuments[vIdx].subtitles.append(contentsOf: parsed)
+                    }
+                }
+            case .audio, .video:
+                Task {
+                    let url = FFmpegBridge.remuxToMP4IfNeeded(sourceURL: rawURL)
+                    guard let pkg = try? ensureTemporaryPackageIfNeeded() else { return }
+                    let info = await VideoMediaStore.shared.probe(url: url)
+                    guard var entry = try? ProjectPackageStore().importAsset(from: url, mediaKind: route == .audio ? .audio : .video, into: pkg) else { return }
+                    entry.durationSeconds = info.durationSeconds
+                    if route == .audio && project.activeMode == .audio {
+                        let clip = AudioClip(name: rawURL.deletingPathExtension().lastPathComponent, assetID: entry.id, startTime: audioPlayhead, duration: max(1.0, info.durationSeconds))
+                        mutateProject(actionKey: "video.importMedia") { proj in
+                            proj.assets.append(entry)
+                            let aIdx = proj.audioDocuments.firstIndex(where: { $0.id == proj.activeAudioDocID }) ?? 0
+                            if let tIdx = proj.audioDocuments[aIdx].tracks.firstIndex(where: { $0.kind == .audio }) {
+                                proj.audioDocuments[aIdx].tracks[tIdx].clips.append(clip)
+                            } else {
+                                proj.audioDocuments[aIdx].tracks.append(AudioTrack(name: "Audio", kind: .audio, clips: [clip]))
+                            }
+                        }
+                        refreshAudioWaveforms()
+                    } else {
+                        let clip = VideoClip(
+                            name: rawURL.deletingPathExtension().lastPathComponent,
+                            sourceKind: route == .audio ? .audioAsset(entry.id) : .videoAsset(entry.id),
+                            startTime: videoPlayhead,
+                            duration: max(1.0, info.durationSeconds)
+                        )
+                        mutateProject(actionKey: "video.importMedia") { proj in
+                            proj.assets.append(entry)
+                            let vIdx = proj.videoDocuments.firstIndex(where: { $0.id == proj.activeVideoDocID }) ?? 0
+                            let targetKind: TimelineTrackKind = route == .audio ? .audio : .video
+                            if let tIdx = proj.videoDocuments[vIdx].tracks.firstIndex(where: { $0.kind == targetKind }) {
+                                proj.videoDocuments[vIdx].tracks[tIdx].clips.append(clip)
+                            } else {
+                                proj.videoDocuments[vIdx].tracks.append(TimelineTrack(name: targetKind.rawValue.capitalized, kind: targetKind, clips: [clip]))
+                            }
+                        }
+                        selectedVideoClipID = clip.id
+                    }
+                }
+            case .unknown:
+                statusMessage = "Unsupported drop file: \(rawURL.lastPathComponent)"
+            }
         }
     }
 

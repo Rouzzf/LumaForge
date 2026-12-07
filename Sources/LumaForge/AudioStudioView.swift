@@ -12,7 +12,7 @@ struct AudioStudioView: View {
             Divider()
 
             VSplitView {
-                // Top: Multi-track Waveform / Spectrogram Timeline
+                // Top: Multi-track Waveform / Spectrogram Timeline (Click/Drag to Scrub + Markers)
                 audioTimelineArea
                     .frame(minHeight: 220)
 
@@ -25,7 +25,32 @@ struct AudioStudioView: View {
                         }
                         .pickerStyle(.segmented)
                         .frame(width: 340)
+
                         Spacer()
+
+                        if let doc = vm.activeAudioDocument {
+                            HStack(spacing: 6) {
+                                Text(vm.l10n.t("audio.targetLUFS"))
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.secondary)
+                                Picker("", selection: Binding(
+                                    get: { doc.targetLoudnessLUFS },
+                                    set: { val in
+                                        vm.mutateProject(actionKey: "audio.targetLUFS") { proj in
+                                            let d = proj.audioDocuments.firstIndex(where: { $0.id == proj.activeAudioDocID }) ?? 0
+                                            proj.audioDocuments[d].targetLoudnessLUFS = val
+                                        }
+                                    }
+                                )) {
+                                    Text("-14 LUFS (YouTube)").tag(-14.0)
+                                    Text("-16 LUFS (Podcast)").tag(-16.0)
+                                    Text("-23 LUFS (Broadcast)").tag(-23.0)
+                                }
+                                .labelsHidden()
+                                .controlSize(.small)
+                                .frame(width: 170)
+                            }
+                        }
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
@@ -45,7 +70,7 @@ struct AudioStudioView: View {
     }
 
     private var audioToolbar: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             Button {
                 vm.toggleAudioPlayback()
             } label: {
@@ -104,7 +129,7 @@ struct AudioStudioView: View {
                 Text(vm.l10n.t("audio.view.spectrogram")).tag(1)
             }
             .pickerStyle(.segmented)
-            .frame(width: 190)
+            .frame(width: 180)
 
             Menu {
                 ForEach(SignalWaveformKind.allCases) { kind in
@@ -206,32 +231,53 @@ struct AudioStudioView: View {
                                 }
                             }
                             .padding(10)
-                            .frame(width: 210, height: 86)
+                            .frame(width: 215, height: 86)
                             .background(vm.selectedAudioTrackID == track.id ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.04))
                             .onTapGesture { vm.selectedAudioTrackID = track.id }
+                            .contextMenu {
+                                Button(vm.l10n.t("common.duplicate")) { vm.duplicateAudioTrack(id: track.id) }
+                                Button(vm.l10n.t("common.delete"), role: .destructive) { vm.deleteAudioTrack(id: track.id) }
+                            }
 
                             Divider()
 
-                            // Waveform or Spectrogram Canvas
-                            ZStack(alignment: .leading) {
-                                if vm.audioViewMode == 0 {
-                                    WaveformCanvas(peaks: vm.waveformCache[track.id]?.peaks ?? [], tint: track.kind == .midi ? .purple : .cyan)
-                                } else {
-                                    SpectrogramCanvas(columns: vm.waveformCache[track.id]?.spectrogramColumns ?? [])
-                                }
+                            // Waveform or Spectrogram Canvas (click/drag to scrub!)
+                            GeometryReader { geo in
+                                ZStack(alignment: .leading) {
+                                    if vm.audioViewMode == 0 {
+                                        WaveformCanvas(peaks: vm.waveformCache[track.id]?.peaks ?? [], tint: track.kind == .midi ? .purple : .cyan)
+                                    } else {
+                                        SpectrogramCanvas(columns: vm.waveformCache[track.id]?.spectrogramColumns ?? [])
+                                    }
 
-                                // Playhead line
-                                GeometryReader { geo in
+                                    // Markers on Audio Lane
+                                    ForEach(doc.markers) { marker in
+                                        let ratio = min(1.0, marker.time / max(1.0, doc.durationSeconds))
+                                        Rectangle()
+                                            .fill(Color.purple.opacity(0.6))
+                                            .frame(width: 1, height: 86)
+                                            .offset(x: geo.size.width * ratio)
+                                    }
+
+                                    // Playhead line
                                     let ratio = min(1.0, vm.audioPlayhead / max(1.0, doc.durationSeconds))
                                     Rectangle()
                                         .fill(Color.orange)
                                         .frame(width: 2)
                                         .offset(x: geo.size.width * ratio)
                                 }
+                                .contentShape(Rectangle())
+                                .gesture(
+                                    DragGesture(minimumDistance: 0)
+                                        .onChanged { val in
+                                            vm.selectedAudioTrackID = track.id
+                                            let r = max(0, min(1, val.location.x / max(1, geo.size.width)))
+                                            vm.audioPlayhead = r * doc.durationSeconds
+                                        }
+                                )
                             }
                             .frame(height: 86)
                             .background(Color.black.opacity(0.28))
-                            .onTapGesture { vm.selectedAudioTrackID = track.id }
                         }
                         .clipShape(RoundedRectangle(cornerRadius: 8))
                         .overlay(
@@ -268,9 +314,14 @@ struct AudioStudioView: View {
                     }
                     .controlSize(.small)
 
-                    Text("Click cells to add/remove notes (C4..C5 / Drum Kit)")
+                    Text("Click piano keys on the left to audition; click grid cells to add/remove notes.")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
+
+                    Button(vm.l10n.t("common.reset")) {
+                        vm.clearMIDINotes(trackID: track.id)
+                    }
+                    .controlSize(.small)
                     Spacer()
                 }
                 .padding(12)
@@ -278,7 +329,6 @@ struct AudioStudioView: View {
 
                 Divider()
 
-                // Interactive 16-step x 13-pitch grid
                 let pitches = Array((60...72).reversed())
                 let drumPitches = [36, 38, 42, 46, 48, 50]
                 let rows = track.instrumentPreset == .drumKit ? drumPitches : pitches
@@ -287,18 +337,28 @@ struct AudioStudioView: View {
                     VStack(spacing: 2) {
                         ForEach(rows, id: \.self) { pitch in
                             HStack(spacing: 2) {
-                                Text(noteLabel(pitch: pitch, isDrum: track.instrumentPreset == .drumKit))
-                                    .font(.system(size: 10, design: .monospaced))
-                                    .frame(width: 52, alignment: .trailing)
-                                    .foregroundStyle(.secondary)
+                                Button {
+                                    vm.auditionMIDINote(pitch: pitch, preset: track.instrumentPreset)
+                                } label: {
+                                    Text(noteLabel(pitch: pitch, isDrum: track.instrumentPreset == .drumKit))
+                                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                        .frame(width: 52, height: 18, alignment: .trailing)
+                                        .padding(.trailing, 4)
+                                        .background(RoundedRectangle(cornerRadius: 3).fill(Color.primary.opacity(0.08)))
+                                }
+                                .buttonStyle(.plain)
+
                                 ForEach(0..<16, id: \.self) { step in
                                     let beat = Double(step) * 0.5
                                     let active = track.midiNotes.contains { $0.pitch == pitch && abs($0.startBeat - beat) < 0.1 }
                                     RoundedRectangle(cornerRadius: 3)
-                                        .fill(active ? Color.purple : Color.primary.opacity(step % 4 == 0 ? 0.12 : 0.06))
+                                        .fill(active ? Color.purple : Color.primary.opacity(step % 8 == 0 ? 0.16 : (step % 2 == 0 ? 0.09 : 0.05)))
                                         .frame(width: 34, height: 18)
                                         .onTapGesture {
                                             vm.toggleMIDINote(trackID: track.id, pitch: pitch, beat: beat)
+                                            if !active {
+                                                vm.auditionMIDINote(pitch: pitch, preset: track.instrumentPreset)
+                                            }
                                         }
                                 }
                             }
@@ -319,7 +379,6 @@ struct AudioStudioView: View {
 
     private var mixerAndDSPRack: some View {
         HStack(spacing: 0) {
-            // Left: Channel strips
             ScrollView(.horizontal) {
                 HStack(spacing: 10) {
                     if let doc = vm.activeAudioDocument {
@@ -363,7 +422,6 @@ struct AudioStudioView: View {
 
             Divider()
 
-            // Right: 12 Built-in DSP Effects + AUv3 browser for selected track
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
                     if let track = vm.selectedAudioTrack {
@@ -412,7 +470,8 @@ struct AudioStudioView: View {
                                                     }
                                                 }
                                             ),
-                                            in: param.minValue...param.maxValue
+                                            in: param.minValue...param.maxValue,
+                                            defaultValue: param.defaultValue
                                         )
                                     }
                                 }

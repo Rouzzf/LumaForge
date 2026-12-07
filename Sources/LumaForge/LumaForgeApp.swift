@@ -2,6 +2,7 @@ import AppKit
 import LumaCore
 import LumaPlugins
 import SwiftUI
+import UniformTypeIdentifiers
 
 @main
 enum LumaForgeEntry {
@@ -59,6 +60,9 @@ struct LumaForgeMainApp: App {
                 Button(vm.l10n.t("menu.redo")) { vm.redo() }
                     .keyboardShortcut("z", modifiers: [.command, .shift])
                     .disabled(!vm.history.canRedo)
+                Divider()
+                Button(vm.l10n.t("common.duplicate")) { vm.dispatchAction("edit.duplicate") }
+                    .keyboardShortcut("d", modifiers: .command)
             }
 
             CommandMenu("Studio") {
@@ -77,6 +81,8 @@ struct LumaForgeMainApp: App {
                     .keyboardShortcut("j", modifiers: [.command, .option])
                 Button(vm.l10n.t("action.toggleBeforeAfter")) { vm.showBeforeAfter.toggle() }
                     .keyboardShortcut("\\", modifiers: [])
+                Button(vm.l10n.t("action.showShortcuts")) { vm.showShortcutsSheet.toggle() }
+                    .keyboardShortcut("/", modifiers: .command)
                 Divider()
                 Menu(vm.l10n.t("cat.persona")) {
                     ForEach(WorkspacePersona.allCases) { p in
@@ -154,6 +160,18 @@ struct StudioRootView: View {
                 .background(.bar)
             }
         }
+        .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+            for provider in providers {
+                _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                    if let url {
+                        Task { @MainActor in
+                            vm.handleDroppedURLs([url])
+                        }
+                    }
+                }
+            }
+            return true
+        }
         .sheet(isPresented: $vm.showCommandPalette) {
             CommandPaletteView(vm: vm)
         }
@@ -165,6 +183,9 @@ struct StudioRootView: View {
         }
         .sheet(isPresented: $vm.showTemplateSheet) {
             QuickTemplatesView(vm: vm)
+        }
+        .sheet(isPresented: $vm.showShortcutsSheet) {
+            ShortcutCheatSheetView(vm: vm)
         }
     }
 }

@@ -30,15 +30,39 @@ public final class CommandHistory {
     public private(set) var redoStack: [StudioCommandRecord] = []
     public let maxDepth: Int
 
+    private var activeTransactionKey: String?
+    private var activeTransactionBefore: LumaProject?
+
     public init(maxDepth: Int = 100) {
         self.maxDepth = maxDepth
     }
 
     public var canUndo: Bool { !undoStack.isEmpty }
     public var canRedo: Bool { !redoStack.isEmpty }
+    public var isInTransaction: Bool { activeTransactionBefore != nil }
 
     public var nextUndoTitleKey: String? { undoStack.last?.actionNameKey }
     public var nextRedoTitleKey: String? { redoStack.last?.actionNameKey }
+
+    public func beginTransaction(actionNameKey: String, snapshot: LumaProject) {
+        if activeTransactionBefore == nil {
+            activeTransactionKey = actionNameKey
+            activeTransactionBefore = snapshot
+        }
+    }
+
+    public func commitTransaction(finalSnapshot: LumaProject) {
+        guard let before = activeTransactionBefore else { return }
+        let key = activeTransactionKey ?? "menu.edit"
+        activeTransactionBefore = nil
+        activeTransactionKey = nil
+        record(actionNameKey: key, before: before, after: finalSnapshot)
+    }
+
+    public func cancelTransaction() {
+        activeTransactionBefore = nil
+        activeTransactionKey = nil
+    }
 
     public func record(actionNameKey: String, before: LumaProject, after: LumaProject) {
         guard before != after else { return }
@@ -69,6 +93,7 @@ public final class CommandHistory {
     public func clear() {
         undoStack.removeAll()
         redoStack.removeAll()
+        cancelTransaction()
     }
 }
 
@@ -135,6 +160,10 @@ public enum ActionCatalog {
         StudioActionDescriptor(id: "persona.casual", titleKey: "persona.casual", categoryKey: "cat.persona", shortcutHint: "", iconName: "wand.and.stars"),
         StudioActionDescriptor(id: "persona.designer", titleKey: "persona.designer", categoryKey: "cat.persona", shortcutHint: "", iconName: "paintpalette"),
         StudioActionDescriptor(id: "persona.editor", titleKey: "persona.editor", categoryKey: "cat.persona", shortcutHint: "", iconName: "film"),
-        StudioActionDescriptor(id: "persona.developer", titleKey: "persona.developer", categoryKey: "cat.persona", shortcutHint: "⌥⌘J", iconName: "terminal")
+        StudioActionDescriptor(id: "persona.developer", titleKey: "persona.developer", categoryKey: "cat.persona", shortcutHint: "⌥⌘J", iconName: "terminal"),
+        StudioActionDescriptor(id: "app.showShortcuts", titleKey: "action.showShortcuts", categoryKey: "cat.app", shortcutHint: "⌘/", iconName: "keyboard"),
+        StudioActionDescriptor(id: "edit.duplicate", titleKey: "common.duplicate", categoryKey: "cat.edit", shortcutHint: "⌘D", iconName: "plus.square.on.square"),
+        StudioActionDescriptor(id: "video.toggleSnap", titleKey: "video.snap", categoryKey: "cat.video", shortcutHint: "N", iconName: "magnet", studioScope: .video),
+        StudioActionDescriptor(id: "video.addMarker", titleKey: "video.addMarker", categoryKey: "cat.video", shortcutHint: "M", iconName: "bookmark.fill", studioScope: .video)
     ]
 }
