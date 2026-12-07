@@ -249,6 +249,7 @@ struct AudioStudioView: View {
                                                 proj.audioDocuments[d].tracks[t].isMuted.toggle()
                                             }
                                         }
+                                        vm.syncLiveAudioTrackMix(trackID: track.id)
                                     }
                                     .buttonStyle(.bordered)
                                     .tint(track.isMuted ? .red : .secondary)
@@ -261,6 +262,7 @@ struct AudioStudioView: View {
                                                 proj.audioDocuments[d].tracks[t].isSolo.toggle()
                                             }
                                         }
+                                        vm.syncLiveAudioTrackMix(trackID: track.id)
                                     }
                                     .buttonStyle(.bordered)
                                     .tint(track.isSolo ? .yellow : .secondary)
@@ -439,6 +441,14 @@ struct AudioStudioView: View {
                         .font(.system(size: 10.5, design: .monospaced))
                         .controlSize(.small)
 
+                    Button {
+                        vm.importSoundFontForSelectedTrack()
+                    } label: {
+                        Label(vm.l10n.t("audio.loadSoundFont"), systemImage: "pianokeys.inverse")
+                            .font(.system(size: 10.5))
+                    }
+                    .controlSize(.small)
+
                     HStack(spacing: 4) {
                         Circle()
                             .fill(vm.midiInput.connectedDeviceNames.isEmpty ? Color.secondary : Color.green)
@@ -569,6 +579,7 @@ struct AudioStudioView: View {
                                     set: { val in
                                         vm.selectedAudioTrackID = track.id
                                         vm.updateSelectedAudioTrack { $0.volume = val }
+                                        vm.syncLiveAudioTrackMix(trackID: track.id)
                                     }
                                 ), in: 0...1.5)
                                 .controlSize(.small)
@@ -580,6 +591,7 @@ struct AudioStudioView: View {
                                     set: { val in
                                         vm.selectedAudioTrackID = track.id
                                         vm.updateSelectedAudioTrack { $0.pan = val }
+                                        vm.syncLiveAudioTrackMix(trackID: track.id)
                                     }
                                 ), in: -1...1)
                                 .controlSize(.small)
@@ -650,9 +662,9 @@ struct AudioStudioView: View {
                             }
 
                             if !vm.pluginManager.discoveredAUv3.isEmpty {
-                                Menu("AUv3") {
-                                    ForEach(vm.pluginManager.discoveredAUv3.prefix(12)) { au in
-                                        Button(au.name) { vm.openAUv3PluginUI(au) }
+                                Menu(vm.l10n.t("audio.addInsert")) {
+                                    ForEach(vm.pluginManager.discoveredAUv3.prefix(16)) { au in
+                                        Button(au.name) { vm.addAUv3InsertToSelectedTrack(au) }
                                     }
                                 }
                                 .controlSize(.small)
@@ -668,6 +680,42 @@ struct AudioStudioView: View {
                                 }
                             }
                             .controlSize(.small)
+                        }
+
+                        if !track.auv3Inserts.isEmpty {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(vm.l10n.t("audio.auv3Rack"))
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundStyle(.secondary)
+                                ForEach(track.auv3Inserts) { ins in
+                                    HStack(spacing: 6) {
+                                        Button {
+                                            vm.toggleAUv3InsertBypass(trackID: track.id, insertID: ins.id)
+                                        } label: {
+                                            Image(systemName: ins.isBypassed ? "circle" : "power.circle.fill")
+                                                .foregroundStyle(ins.isBypassed ? Color.secondary : Color.green)
+                                        }
+                                        .buttonStyle(.plain)
+
+                                        Text(ins.name)
+                                            .font(.system(size: 11, weight: .medium))
+                                            .lineLimit(1)
+                                        Spacer()
+                                        Button("UI") {
+                                            vm.openTrackAUv3Insert(trackID: track.id, insert: ins)
+                                        }
+                                        .controlSize(.mini)
+                                        Button {
+                                            vm.removeAUv3Insert(trackID: track.id, insertID: ins.id)
+                                        } label: {
+                                            Image(systemName: "trash").font(.system(size: 10))
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                    .padding(6)
+                                    .background(RoundedRectangle(cornerRadius: 6).fill(Color.accentColor.opacity(0.08)))
+                                }
+                            }
                         }
 
                         ForEach(track.effects) { fx in
@@ -697,6 +745,7 @@ struct AudioStudioView: View {
                                                             t.effects[idx].parameters[param.key] = .number(val)
                                                         }
                                                     }
+                                                    vm.syncLiveAudioTrackMix(trackID: track.id)
                                                 }
                                             ),
                                             in: param.minValue...param.maxValue,

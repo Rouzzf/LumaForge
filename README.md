@@ -1,113 +1,69 @@
-**English** | [简体中文](README.zh-CN.md)
-
 # LumaForge
 
-**LumaForge** is an open-source, lightweight, native macOS creative production workstation unifying **Graphic & UI Design + Audio/DAW Production + Video Editing & Color + AI Copilot** in a single Metal GPU-accelerated app (`v1.2.0`).
+[![macOS](https://img.shields.io/badge/macOS-14.0%2B%20Apple%20Silicon-0A84FF?logo=apple)](https://github.com/Rouzzf/LumaForge/releases)
+[![Swift 6](https://img.shields.io/badge/Swift-6.0-F05138?logo=swift)](https://swift.org)
+[![Release](https://img.shields.io/github/v/release/Rouzzf/LumaForge)](https://github.com/Rouzzf/LumaForge/releases/tag/v2.0.0)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-Engineered end-to-end with **Swift 6 + Metal GPU + CoreImage + AVFoundation + CoreMIDI**, LumaForge connects all three studios over an open `.luma` folder package format and a unified transactional undo/redo history engine.
+**LumaForge** is a native macOS Apple Silicon cross-modal creative workstation integrating **Photo & UI Design**, **Multi-Track DAW & MIDI Studio**, and **Non-Linear Video & Color Grading** inside a single zero-electron GPU-accelerated `.luma` project architecture.
 
----
-
-## What's New in v1.2.0 (Pro Workstation Edition)
-
-- **Pro Retouching, Selections & Print Pipeline (Photoshop-Grade)**:
-  - **Freehand Lasso (`L`) & Magic Wand Flood-Fill (`W`)** with adjustable tolerance and polygon masking (`MaskKind.polygon`).
-  - **Clone Stamp (`S`)** (`⌥+Click` source anchor), **Spot Healing (`J`)**, **Dodge & Burn** brushes, plus live **Stylus/Trackpad Pressure Sensitivity** (`NSEvent.pressure`).
-  - **Adobe Photoshop `.psd` Multi-Layer Binary Importer** (`PSDImporter`, supporting Raw & PackBits RLE channels), **16-bit Deep Color** export, **CMYK** print profile conversion, and real-time **CMYK Soft Proofing**.
-- **Pro Vector & UI Workflow (Figma / Illustrator-Grade)**:
-  - **Direct Selection (`A`)** for dragging individual Bézier anchors and cubic handles directly on the canvas.
-  - **Exact CoreGraphics Vector Boolean Operations** (**Union / Subtract / Intersect / Exclude** via `VectorBooleanEngine`).
-  - **Unified Multi-Selection Transform Box**, Photoshop-style Top Context Options Bar, Pixel Rulers & Magnetic Snap Guides (`⌘R`), Layer Grouping (`⌘G` / `⇧⌘G`), and **Visual History Snapshot Panel**.
-- **Pro NLE & Broadcast Color (Premiere / DaVinci-Grade)**:
-  - True variable-speed **J / K / L Shuttle Playback** (`-4x / -2x / -1x / 0 / 1x / 2x / 4x`) & **Three-Point In/Out (`I` / `O`) Range Extraction**.
-  - **Inline Audio Waveforms** rendered inside timeline video/audio clips.
-  - **Interactive Cubic Bézier Keyframe Graph Editor** (Newton-Raphson solver with draggable `cp1` / `cp2` tangent handles).
-  - **Broadcast Vectorscope (Rec.709 Cb/Cr + Skin-Tone I-Line)**, **Log Color Space Transforms (`Apple Log / S-Log3 / V-Log → Rec.709 / ACES Filmic CST`)**, and **6-Band Selective HSL Qualifier**, plus **3-Way Color Wheels (Lift / Gamma / Gain)**, clip Fade wedges, and Detach Audio.
-- **Pro Audio DAW (Logic / Ableton-Grade)**:
-  - Expandable **Multi-Bar Piano Roll** (`2–8` bars) with **draggable note duration handles**, **Beat Quantization (`1/4`, `1/8`, `1/16`)**, **Metronome**, and interactive **Velocity Lane**.
-  - **CoreMIDI Hardware Input** (`CoreMIDIInputManager`) for live audition & recording, **Send / Aux Mix Bus Routing**, keyed **Sidechain Compression**, granular overlap-add **Pitch Shift DSP**, and **Native AUv3 Plugin GUI Window Hosting** (`CoreAudioKit` floating studio panels).
+> Read in other languages: **[简体中文文档 (README.zh-CN.md)](README.zh-CN.md)**
 
 ---
 
-## Supported Languages (10 Major Languages, 100% Parity)
+## What's New in v2.0.0 ("Real-Time Pro Core")
 
-| Code | Language | Speech Locale |
-| :--- | :--- | :--- |
-| `en` | English | `en-US` |
-| `zh-Hans` | 简体中文 (Simplified Chinese) | `zh-CN` |
-| `zh-Hant` | 繁體中文 (Traditional Chinese) | `zh-TW` |
-| `ja` | 日本語 (Japanese) | `ja-JP` |
-| `ko` | 한국어 (Korean) | `ko-KR` |
-| `es` | Español (Spanish) | `es-ES` |
-| `fr` | Français (French) | `fr-FR` |
-| `de` | Deutsch (German) | `de-DE` |
-| `pt-BR` | Português (Brasil) | `pt-BR` |
-| `ru` | Русский (Russian) | `ru-RU` |
-
----
-
-## Keyboard Shortcuts
-
-| Shortcut | Scope | Action |
-| :--- | :--- | :--- |
-| `⌘1` / `⌘2` / `⌘3` | Global | Switch Image / Audio / Video Studio |
-| `⌘K` / `⌘B` / `⌘I` | Global | Command Palette / Media Bin / AI Copilot |
-| `⌥⌘L` | Global | Cycle UI Language (10 Languages) |
-| `⌘Z` / `⇧⌘Z` | Global | Undo / Redo (plus clickable History Panel) |
-| `⌘S` / `⇧⌘S` / `⌘E` | Global | Save / Save As / Export |
-| `⌘+` / `⌘-` / `⌘0` | Global | Zoom In / Zoom Out / Reset Fit |
-| `Space` | Audio & Video | Play / Pause |
-| `Delete` / `⇧+Delete` | All Studios | Delete Selection / Ripple Delete (Video) |
-| `V` / `A` / `M` / `L` / `W` | Image Studio | Select / Direct Select / Marquee / Lasso / Magic Wand |
-| `P` / `B` / `S` / `J` / `E` | Image Studio | Pen / Brush / Clone Stamp (`⌥+Click`) / Spot Heal / Eraser |
-| `I` / `C` / `Q` / `T` / `[` / `]` | Image Studio | Eyedropper / Crop / Mask Brush / Text / Brush Size |
-| `⌘G` / `⇧⌘G` / `⌘R` | Image Studio | Group Layers / Ungroup Layers / Toggle Rulers & Guides |
-| `J` / `K` / `L` / `←` / `→` | Video Studio | Shuttle `-4x..+4x` / Pause / Frame Step |
-| `I` / `O` / `B` / `N` / `M` / `⇧F` | Video Studio | Mark In / Mark Out / Split / Snap / Marker / Freeze Frame |
-| `R` / `A` / `B` | Audio Studio | Record (incl. CoreMIDI) / Automation / Split Clip |
+- **True Real-Time Per-Track Audio Engine (`AVAudioEngine`) & AUv3 Insert Rack**:
+  - Dedicated per-track `AVAudioPlayerNode -> AVAudioUnitEQ -> [AUv3 Inserts] -> AVAudioMixerNode -> mainMixerNode` graph enabling glitch-free live volume, pan, mute/solo, 3-band EQ, and AUv3 bypass tweaking during playback.
+  - Full AUv3 insert persistence (`fullState` Base64 binary plist capture on plugin window close) with identical offline `AVAudioEngine` manual-render parity on export.
+  - Native `AVAudioUnitSampler` `.sf2` / `.dls` SoundFont instrument rendering alongside built-in procedural synthesis.
+- **Pro NLE Editing & Apple Vision Motion Tracking**:
+  - Dedicated **Ripple, Roll, Slip, and Slide** timeline trim modes (`TimelineMath`) alongside variable-speed J/K/L shuttle (`-4x..+4x`) with bidirectional prefetch caching.
+  - Nested **Compound Clips** (`VideoClipSourceKind.compound`), **CMX 3600 EDL (`.edl`)** & **FCPXML (`.fcpxml`)** timeline interchange.
+  - Built-in **Apple Vision (`VNTrackObjectRequest`) Motion Tracker** generating frame-accurate position & scale keyframes.
+- **Pro Design System, Bidirectional `.psd` & High-Res Retouching**:
+  - **Light / Dark Design Tokens** with live semantic layer binding and **Master Component / Instance Override** propagation (`DesignSystemEngine`).
+  - Bidirectional multi-layer **Adobe Photoshop `.psd` export & import** preserving blend modes, opacity, visibility, and PackBits RLE scanline compression.
+  - Non-destructive GPU **Liquify Warp** (`Push`, `Bloat`, `Pinch`, `Twirl`), harmonic Poisson **Content-Aware Fill**, and lazy CoreImage **8K+ Tiled Viewport Rendering**.
+- **Modular Architecture**: Refactored into domain-scoped `StudioViewModel+*.swift` extensions backed by **70 automated tests across 17 suites** and 100% key parity across **10 languages**.
 
 ---
 
-## Download & Install
+## Core Architecture & Workspaces
 
-Download the latest macOS release from [GitHub Releases](https://github.com/Rouzzf/LumaForge/releases) (Apple Silicon / macOS 14.0+):
-- `LumaForge-v1.2.0-macOS.dmg` (drag-and-drop installer)
-- `LumaForge-v1.2.0-macOS-arm64.zip`
-
-> **First Launch Note (Ad-hoc Signed)**: If macOS Gatekeeper warns on first open for an ad-hoc signed open-source build, run:
-> ```bash
-> xattr -cr /Applications/LumaForge.app
-> ```
+| Module / Studio | Key Capabilities |
+|---|---|
+| **`LumaRender` (Photo & UI)** | Metal + CoreImage pipeline, Tiled 8K viewport rendering, Freehand Lasso / Magic Wand / Pen / Direct-Select Bézier handles, CoreGraphics Vector Booleans (`Union`, `Subtract`, `Intersect`, `Exclude`), tablet-pressure Retouching (`Clone Stamp`, `Spot Heal`, `Dodge`, `Burn`, `Liquify`, `Content-Aware Fill`), `.psd` bidirectional R/W, 16-bit Deep & CMYK Soft-Proof export, Light/Dark Design Tokens & Components |
+| **`LumaAudio` (DAW & MIDI)** | Real-time per-track `AVAudioEngine` graph, AUv3 Insert Rack with live Cocoa UI & `fullState` persistence, `AVAudioUnitSampler` `.sf2`/`.dls` playback, CoreMIDI live hardware input, expandable 2–8 bar Piano Roll with Quantize (`1/4`, `1/8`, `1/16`), Send/Aux Buses, keyed Sidechain Compression, granular Pitch Shift |
+| **`LumaVideo` (NLE & Color)** | Multi-track timeline (`Ripple`, `Roll`, `Slip`, `Slide`), Compound Clips, Vision `VNTrackObjectRequest` Motion Tracker, Interactive Cubic Bézier Keyframes, Rec.709 Broadcast Vectorscope, Log CST (`Apple Log`, `S-Log3`, `V-Log`, `ACES Filmic`), 6-Band HSL Qualifier, ProRes 422/4444 / H.264 / HEVC / GIF / PNG Sequence / FCPXML / CMX 3600 EDL |
+| **`LumaAI` & `LumaPlugins`** | On-device Vision Cutout, Auto-Captions, Silence Removal, Auto-Duck, Smart Reframe, Beat Sync, JavaScriptCore + Metal Runtime Plugins, `--mcp-server` JSON-RPC bridge |
+| **`LumaLocalization`** | 10-language engine (`en`, `zh-Hans`, `zh-Hant`, `ja`, `ko`, `es`, `fr`, `de`, `pt-BR`, `ru`) with automatic OS detection & live switching |
 
 ---
 
-## Architecture & Build
+## Build & Run
 
-Requirements: macOS 14.0+ (Apple Silicon recommended), Xcode 16+ / Swift 6+.
-
-| Module | Responsibility |
-| :--- | :--- |
-| `LumaCore` | `.luma` package storage, documents, guides, grouping, history jump, Bézier & timeline math |
-| `LumaLocalization` | 10-language JSON localization tables, OS language auto-detection & plugin locale overrides |
-| `LumaRender` | Metal/CoreImage GPU renderer, 3-way wheels, CST, HSL, Vector Booleans, PSD parser, 16-bit & CMYK |
-| `LumaAudio` | Streaming `AVAudioEngine`, CoreMIDI input, Aux Bus & Sidechain mixer, Pitch Shift DSP & MIDI synth |
-| `LumaVideo` | `AVAssetReader` sequential decode, proxy transcoding, fade-ramps, ProRes/HEVC/GIF/FCPXML export |
-| `LumaAI` | Built-in local + OpenAI / Ollama / Claude copilot, Auto-Color, Beat Detection, Auto-Duck, Vision/Speech |
-| `LumaPlugins` | Runtime Metal shader compiler hooks, `JavaScriptCore` scripts, AUv3 discovery & stdio MCP Server |
-| `LumaForge` | SwiftUI native Tri-Studio workstation & floating AUv3 Cocoa UI host |
+Requires **macOS 14.0+** on Apple Silicon and **Xcode 16+ / Swift 6**.
 
 ```bash
-# Build & run all automated test suites
-swift build
-swift test
+# Build all modules and executable
+swift build --disable-sandbox
 
-# Package standalone LumaForge.app (dist/LumaForge.app)
+# Run full test suite (17 suites / 70 tests)
+swift test --disable-sandbox
+
+# Package standalone macOS .app bundle
 ./scripts/bundle-app.sh release
+open dist/LumaForge.app
+```
 
-# Build distributable drag-and-drop DMG
-./scripts/build-dmg.sh
+---
 
-# Run built-in MCP Server over stdio
+## MCP Server Integration
+
+LumaForge includes a built-in Model Context Protocol (`--mcp-server`) server over stdio (`2024-11-05`):
+
+```bash
 ./dist/LumaForge.app/Contents/MacOS/LumaForge --mcp-server
 ```
 
@@ -115,4 +71,4 @@ swift test
 
 ## License
 
-MIT License. See [LICENSE](LICENSE).
+Released under the [MIT License](LICENSE).

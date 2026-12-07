@@ -6,7 +6,7 @@ import LumaVideo
 import SwiftUI
 
 private enum ImageExportChoice: String, CaseIterable, Identifiable {
-    case png, jpeg, tiff, heic, webp, bmp, pdf, svg, multiScale
+    case png, jpeg, tiff, heic, webp, bmp, pdf, psd, svg, multiScale
 
     var id: String { rawValue }
 
@@ -47,6 +47,7 @@ struct ExportSheetView: View {
                 Picker(vm.l10n.t("export.format"), selection: $imageChoice) {
                     ForEach(ImageExportChoice.allCases) { f in
                         switch f {
+                        case .psd: Text(vm.l10n.t("export.psd")).tag(f)
                         case .svg: Text(vm.l10n.t("export.svg")).tag(f)
                         case .multiScale: Text(vm.l10n.t("export.multiScale")).tag(f)
                         default: Text(f.rawValue.uppercased()).tag(f)
@@ -94,6 +95,7 @@ struct ExportSheetView: View {
                     Text("Animated GIF (.gif)").tag(VideoExportCodec.animatedGIF)
                     Text("PNG Image Sequence").tag(VideoExportCodec.pngSequence)
                     Text("Final Cut Pro XML (.fcpxml)").tag(VideoExportCodec.fcpxml)
+                    Text(vm.l10n.t("export.edl")).tag(VideoExportCodec.edl)
                 }
             }
 
@@ -148,6 +150,9 @@ struct ExportSheetView: View {
             guard let doc = vm.activeImageDocument else { return }
             do {
                 switch imageChoice {
+                case .psd:
+                    try vm.renderEngine.exportPSD(document: doc, project: vm.project, packageURL: vm.packageURL, to: dest)
+                    statusText = "\(vm.l10n.t("export.success")): \(dest.lastPathComponent)"
                 case .svg:
                     try SVGExporter.export(document: doc, to: dest)
                     statusText = "\(vm.l10n.t("export.success")): \(dest.lastPathComponent)"

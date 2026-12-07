@@ -46,7 +46,7 @@ struct ImageStudioView: View {
                     let docW = max(1.0, CGFloat(vm.activeImageDocument?.width ?? 1920))
                     let docH = max(1.0, CGFloat(vm.activeImageDocument?.height ?? 1080))
                     ZStack {
-                        let isAnyBrushOrLasso = vm.activeImageTool == .brush || vm.activeImageTool == .eraser || vm.activeImageTool == .maskBrush || vm.activeImageTool == .marquee || vm.activeImageTool == .lasso || vm.activeImageTool == .cloneStamp || vm.activeImageTool == .spotHeal || vm.activeImageTool == .dodge || vm.activeImageTool == .burn
+                        let isAnyBrushOrLasso = vm.activeImageTool == .brush || vm.activeImageTool == .eraser || vm.activeImageTool == .maskBrush || vm.activeImageTool == .marquee || vm.activeImageTool == .lasso || vm.activeImageTool == .cloneStamp || vm.activeImageTool == .spotHeal || vm.activeImageTool == .dodge || vm.activeImageTool == .burn || vm.activeImageTool == .liquify
                         let isTapTool = vm.activeImageTool == .eyedropper || vm.activeImageTool == .pen || vm.activeImageTool == .magicWand
                         MetalCanvasView(
                             ciImage: vm.currentImageCI(),
@@ -426,6 +426,7 @@ struct ImageStudioView: View {
                 StudioIconButton(systemImage: "eraser", size: 28, isActive: vm.activeImageTool == .eraser, helpText: "\(vm.l10n.t("tool.eraser")) (E)") { vm.activeImageTool = .eraser }
                 StudioIconButton(systemImage: "sun.max", size: 28, isActive: vm.activeImageTool == .dodge, helpText: vm.l10n.t("tool.dodge")) { vm.activeImageTool = .dodge }
                 StudioIconButton(systemImage: "moon.fill", size: 28, isActive: vm.activeImageTool == .burn, helpText: vm.l10n.t("tool.burn")) { vm.activeImageTool = .burn }
+                StudioIconButton(systemImage: "drop.halffull", size: 28, isActive: vm.activeImageTool == .liquify, helpText: vm.l10n.t("image.tool.liquify")) { vm.activeImageTool = .liquify }
                 StudioIconButton(systemImage: "eyedropper", size: 28, isActive: vm.activeImageTool == .eyedropper, helpText: "\(vm.l10n.t("tool.eyedropper")) (I)") { vm.activeImageTool = .eyedropper }
                 StudioIconButton(systemImage: "crop", size: 28, isActive: vm.activeImageTool == .crop, helpText: "\(vm.l10n.t("tool.crop")) (C)") {
                     vm.cropRect = Rect2D(x: 0.1, y: 0.1, width: 0.8, height: 0.8)
@@ -897,18 +898,35 @@ struct ImageStudioView: View {
         )
 
         InspectorCard(title: vm.l10n.t("tokens.section"), initiallyExpanded: false) {
+            HStack(spacing: 6) {
+                Button {
+                    vm.toggleDesignTheme()
+                } label: {
+                    Label(vm.l10n.t(vm.project.designTokens.activeTheme.localizationKey), systemImage: vm.project.designTokens.activeTheme == .dark ? "moon.stars" : "sun.max")
+                }
+                .controlSize(.small)
+
+                Spacer()
+
+                Button(vm.l10n.t("design.createComponent")) {
+                    vm.createComponentFromSelectedLayer()
+                }
+                .controlSize(.small)
+            }
+
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 7), spacing: 6) {
                 ForEach(vm.project.designTokens.colors) { token in
+                    let resolved = token.resolvedColor(for: vm.project.designTokens.activeTheme)
                     Button {
-                        vm.applyColorToken(token)
+                        vm.bindSelectedLayerToToken(token.id)
                     } label: {
                         Circle()
-                            .fill(swiftUIColor(from: token.color))
+                            .fill(swiftUIColor(from: resolved))
                             .frame(width: 20, height: 20)
-                            .overlay(Circle().stroke(Color.primary.opacity(0.25), lineWidth: 1))
+                            .overlay(Circle().stroke(layerBinding.wrappedValue.designTokenID == token.id ? Color.accentColor : Color.primary.opacity(0.25), lineWidth: layerBinding.wrappedValue.designTokenID == token.id ? 2 : 1))
                     }
                     .buttonStyle(.plain)
-                    .help(token.name)
+                    .help("\(token.name) (\(vm.l10n.t("design.bindToken")))")
                 }
                 Button {
                     vm.addCurrentColorAsToken()
@@ -919,6 +937,29 @@ struct ImageStudioView: View {
                         .overlay(Image(systemName: "plus").font(.system(size: 10, weight: .bold)))
                 }
                 .buttonStyle(.plain)
+            }
+
+            if !vm.project.components.isEmpty {
+                Divider()
+                Text(vm.l10n.t("design.components"))
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(.secondary)
+                ForEach(vm.project.components) { comp in
+                    HStack(spacing: 6) {
+                        Text(comp.name)
+                            .font(.system(size: 11))
+                            .lineLimit(1)
+                        Spacer()
+                        Button(vm.l10n.t("design.placeInstance")) {
+                            vm.instantiateComponent(comp.id)
+                        }
+                        .controlSize(.mini)
+                        Button(vm.l10n.t("design.syncMaster")) {
+                            vm.propagateComponentMaster(comp.id)
+                        }
+                        .controlSize(.mini)
+                    }
+                }
             }
 
             HStack(spacing: 6) {
@@ -1060,11 +1101,25 @@ struct ImageStudioView: View {
                     if vm.activeSelectionRect != nil {
                         Button(vm.l10n.t("selection.mask")) { vm.applyMaskFromSelection(inverted: false) }.controlSize(.mini)
                         Button(vm.l10n.t("selection.invertMask")) { vm.applyMaskFromSelection(inverted: true) }.controlSize(.mini)
+                        Button(vm.l10n.t("image.contentAwareFill")) { vm.applyContentAwareFillToSelectedLayer() }.controlSize(.mini)
                         Button(vm.l10n.t("selection.crop")) { vm.cropToSelection() }.controlSize(.mini)
                         Button(vm.l10n.t("selection.clear")) { vm.activeSelectionRect = nil; vm.activeSelectionPolygon = [] }.controlSize(.mini)
                     } else {
                         Text(vm.l10n.t(vm.activeImageTool == .lasso ? "tool.lasso" : "tool.marquee")).font(.system(size: 10.5)).foregroundStyle(.secondary)
                     }
+
+                case .liquify:
+                    Picker("", selection: $vm.liquifyKind) {
+                        ForEach(LiquifyKind.allCases, id: \.self) { lk in
+                            Text(vm.l10n.t(lk.localizationKey)).tag(lk)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 96)
+                    .controlSize(.mini)
+                    Slider(value: $vm.liquifyRadius, in: 0.04...0.4).frame(width: 72).controlSize(.mini)
+                    Slider(value: $vm.liquifyStrength, in: 0.1...1.0).frame(width: 72).controlSize(.mini)
+                    Button(vm.l10n.t("image.contentAwareFill")) { vm.applyContentAwareFillToSelectedLayer() }.controlSize(.mini)
 
                 case .pen:
                     Button(vm.l10n.t("pen.finish")) { vm.finishPenPath(closed: true) }
@@ -1117,6 +1172,7 @@ struct ImageStudioView: View {
         case .eraser: return vm.l10n.t("tool.eraser")
         case .dodge: return vm.l10n.t("tool.dodge")
         case .burn: return vm.l10n.t("tool.burn")
+        case .liquify: return vm.l10n.t("image.tool.liquify")
         case .eyedropper: return vm.l10n.t("tool.eyedropper")
         case .crop: return vm.l10n.t("tool.crop")
         case .maskBrush: return vm.l10n.t("tool.maskBrush")
@@ -1140,6 +1196,7 @@ struct ImageStudioView: View {
         case .eraser: return "eraser"
         case .dodge: return "sun.max"
         case .burn: return "moon.fill"
+        case .liquify: return "drop.halffull"
         case .eyedropper: return "eyedropper"
         case .crop: return "crop"
         case .maskBrush: return "circle.lefthalf.filled"

@@ -25,6 +25,197 @@ public enum AudioExportFormat: String, CaseIterable, Sendable, Identifiable {
 }
 
 public enum AudioOfflineMixer {
+    /// Serializes a live `AVAudioUnit` plugin's fullState dictionary to Base64 for project persistence.
+    public static func serializeFullState(of unit: AVAudioUnit) -> String? {
+        guard let state = unit.auAudioUnit.fullState else { return nil }
+        guard let data = try? PropertyListSerialization.data(fromPropertyList: state, format: .binary, options: 0) else {
+            return nil
+        }
+        return data.base64EncodedString()
+    }
+
+    /// Restores a previously serialized Base64 fullState onto an `AVAudioUnit`.
+    @discardableResult
+    public static func restoreFullState(_ base64: String, onto unit: AVAudioUnit) -> Bool {
+        guard let data = Data(base64Encoded: base64),
+              let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any] else {
+            return false
+        }
+        unit.auAudioUnit.fullState = plist
+        return true
+    }
+
+    /// Processes a stereo track buffer offline through all active AUv3 inserts with exact state fidelity.
+    public static func processBufferThroughAUv3Inserts(
+        left: inout [Float],
+        right: inout [Float],
+        sampleRate: Double,
+        inserts: [AUv3InsertSpec]
+    ) {
+        let activeInserts = inserts.filter { !$0.isBypassed }
+        guard !activeInserts.isEmpty, !left.isEmpty else { return }
+        guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: 2, interleaved: false) else {
+            return
+        }
+
+        var units: [AVAudioUnit] = []
+        for ins in activeInserts {
+            let desc = AudioComponentDescription(
+                componentType: ins.componentType,
+                componentSubType: ins.componentSubType,
+                componentManufacturer: ins.componentManufacturer,
+                componentFlags: 0,
+                componentFlagsMask: 0
+            )
+            let sem = DispatchSemaphore(value: 0)
+            nonisolated(unsafe) var instantiated: AVAudioUnit?
+            Task.detached {
+                instantiated = try? await AVAudioUnit.instantiate(with: desc, options: [])
+                sem.signal()
+            }
+            _ = sem.wait(timeout: .now() + 2.0)
+            if let u = instantiated {
+                if let b64 = ins.fullStateBase64 {
+                    _ = restoreFullState(b64, onto: u)
+                }
+                units.append(u)
+            }
+        }
+        guard !units.isEmpty else { return }
+
+        let chunkMax: AVAudioFrameCount = 4096
+        let totalFrames = left.count
+        guard let srcBuf = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(totalFrames)),
+              let srcCh = srcBuf.floatChannelData else { return }
+        srcBuf.frameLength = AVAudioFrameCount(totalFrames)
+        for i in 0..<totalFrames {
+            srcCh[0][i] = left[i]
+            srcCh[1][i] = i < right.count ? right[i] : left[i]
+        }
+
+        let engine = AVAudioEngine()
+        let player = AVAudioPlayerNode()
+        engine.attach(player)
+        var prevNode: AVAudioNode = player
+        for u in units {
+            u.auAudioUnit.maximumFramesToRender = chunkMax
+            engine.attach(u)
+            engine.connect(prevNode, to: u, format: format)
+            prevNode = u
+        }
+        engine.connect(prevNode, to: engine.mainMixerNode, format: format)
+
+        guard let renderBuf = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: chunkMax) else { return }
+        do {
+            try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: chunkMax)
+            try engine.start()
+            player.scheduleBuffer(srcBuf, at: nil, options: [])
+            player.play()
+
+            var cursor = 0
+            while cursor < totalFrames {
+                let n = min(Int(chunkMax), totalFrames - cursor)
+                let status = try engine.renderOffline(AVAudioFrameCount(n), to: renderBuf)
+                if status == .success, let ch = renderBuf.floatChannelData {
+                    let cnt = min(n, Int(renderBuf.frameLength))
+                    for i in 0..<cnt {
+                        left[cursor + i] = ch[0][i]
+                        if cursor + i < right.count {
+                            right[cursor + i] = renderBuf.format.channelCount > 1 ? ch[1][i] : ch[0][i]
+                        }
+                    }
+                }
+                cursor += n
+            }
+        } catch {
+            // Keep pre-AUv3 samples on offline render error
+        }
+        engine.stop()
+    }
+
+    /// Renders a single track's dry signal (MIDI + Audio Clips + built-in DSP + AUv3 inserts) before track volume/pan/sidechain.
+    public static func renderTrackDry(
+        track: AudioTrack,
+        document: AudioDocument,
+        project: LumaProject?,
+        packageURL: URL?,
+        totalFrames: Int,
+        sampleRate: Double,
+        includeAUv3: Bool = true
+    ) -> (left: [Float], right: [Float]) {
+        let store = ProjectPackageStore()
+        let duration = Double(totalFrames) / sampleRate
+        var trackL = [Float](repeating: 0, count: totalFrames)
+        var trackR = [Float](repeating: 0, count: totalFrames)
+
+        if track.kind == .midi {
+            let sfURL: URL? = track.soundFontAssetID.flatMap { sfID in
+                guard let asset = project?.asset(id: sfID), let pkg = packageURL else { return nil }
+                return store.resolveAssetURL(asset, in: pkg)
+            }
+            let synth: (left: [Float], right: [Float])
+            if let sfURL,
+               let sampled = SoundFontSamplerEngine.renderMIDINotesWithSampler(
+                   notes: track.midiNotes,
+                   preset: track.instrumentPreset,
+                   soundFontURL: sfURL,
+                   bpm: document.bpm,
+                   totalDurationSeconds: duration,
+                   sampleRate: sampleRate
+               ) {
+                synth = sampled
+            } else {
+                synth = SignalAndMIDISynthesizer.renderMIDITrack(
+                    notes: track.midiNotes,
+                    preset: track.instrumentPreset,
+                    bpm: document.bpm,
+                    totalDurationSeconds: duration,
+                    sampleRate: sampleRate
+                )
+            }
+            let count = min(totalFrames, synth.left.count)
+            for i in 0..<count {
+                trackL[i] += synth.left[i]
+                trackR[i] += synth.right[i]
+            }
+        }
+
+        for clip in track.clips {
+            guard let asset = project?.asset(id: clip.assetID), let pkgURL = packageURL else { continue }
+            let fileURL = store.resolveAssetURL(asset, in: pkgURL)
+            guard let clipSamples = readStereoSamples(from: fileURL, targetSampleRate: sampleRate) else { continue }
+
+            let clipStartIdx = max(0, Int(clip.startTime * sampleRate))
+            let trimIdx = max(0, Int(clip.trimIn * sampleRate))
+            let clipFrames = Int(clip.duration * sampleRate)
+            let gain = Float(pow(10.0, clip.gainDB / 20.0))
+            let fadeInFrames = max(1, Int(clip.fadeIn * sampleRate))
+            let fadeOutFrames = max(1, Int(clip.fadeOut * sampleRate))
+
+            for f in 0..<clipFrames {
+                let dstIdx = clipStartIdx + f
+                if dstIdx >= totalFrames { break }
+                let srcPos = trimIdx + Int(Double(f) * max(0.1, clip.speed))
+                let actualSrc = clip.isReversed ? (clipSamples.left.count - 1 - srcPos) : srcPos
+                guard actualSrc >= 0 && actualSrc < clipSamples.left.count else { continue }
+
+                var env: Float = 1.0
+                if f < fadeInFrames { env *= Float(f) / Float(fadeInFrames) }
+                if f > clipFrames - fadeOutFrames {
+                    env *= Float(max(0, clipFrames - f)) / Float(fadeOutFrames)
+                }
+                trackL[dstIdx] += clipSamples.left[actualSrc] * gain * env
+                trackR[dstIdx] += clipSamples.right[actualSrc] * gain * env
+            }
+        }
+
+        AudioDSPProcessor.process(effects: track.effects, left: &trackL, right: &trackR, sampleRate: sampleRate)
+        if includeAUv3 {
+            processBufferThroughAUv3Inserts(left: &trackL, right: &trackR, sampleRate: sampleRate, inserts: track.auv3Inserts)
+        }
+        return (trackL, trackR)
+    }
+
     /// Mixes an entire AudioDocument (Audio clips + MIDI synthesizer tracks + DSP effects) into stereo Float buffers.
     public static func renderOfflineMix(
         document: AudioDocument,
@@ -38,7 +229,6 @@ public enum AudioOfflineMixer {
         var masterR = [Float](repeating: 0, count: totalFrames)
 
         let anySolo = document.tracks.contains { $0.isSolo }
-        let store = ProjectPackageStore()
 
         // Pass 1: Render audio & MIDI tracks into per-track buffers + accumulate Bus sends & Sidechain keys
         var renderedBuffers: [(track: AudioTrack, left: [Float], right: [Float])] = []
@@ -49,54 +239,17 @@ public enum AudioOfflineMixer {
             if track.isMuted { continue }
             if anySolo && !track.isSolo { continue }
 
-            var trackL = [Float](repeating: 0, count: totalFrames)
-            var trackR = [Float](repeating: 0, count: totalFrames)
-
-            if track.kind == .midi {
-                let synth = SignalAndMIDISynthesizer.renderMIDITrack(
-                    notes: track.midiNotes,
-                    preset: track.instrumentPreset,
-                    bpm: document.bpm,
-                    totalDurationSeconds: duration,
-                    sampleRate: sampleRate
-                )
-                let count = min(totalFrames, synth.left.count)
-                for i in 0..<count {
-                    trackL[i] += synth.left[i]
-                    trackR[i] += synth.right[i]
-                }
-            }
-
-            for clip in track.clips {
-                guard let asset = project?.asset(id: clip.assetID), let pkgURL = packageURL else { continue }
-                let fileURL = store.resolveAssetURL(asset, in: pkgURL)
-                guard let clipSamples = readStereoSamples(from: fileURL, targetSampleRate: sampleRate) else { continue }
-
-                let clipStartIdx = max(0, Int(clip.startTime * sampleRate))
-                let trimIdx = max(0, Int(clip.trimIn * sampleRate))
-                let clipFrames = Int(clip.duration * sampleRate)
-                let gain = Float(pow(10.0, clip.gainDB / 20.0))
-                let fadeInFrames = max(1, Int(clip.fadeIn * sampleRate))
-                let fadeOutFrames = max(1, Int(clip.fadeOut * sampleRate))
-
-                for f in 0..<clipFrames {
-                    let dstIdx = clipStartIdx + f
-                    if dstIdx >= totalFrames { break }
-                    let srcPos = trimIdx + Int(Double(f) * max(0.1, clip.speed))
-                    let actualSrc = clip.isReversed ? (clipSamples.left.count - 1 - srcPos) : srcPos
-                    guard actualSrc >= 0 && actualSrc < clipSamples.left.count else { continue }
-
-                    var env: Float = 1.0
-                    if f < fadeInFrames { env *= Float(f) / Float(fadeInFrames) }
-                    if f > clipFrames - fadeOutFrames {
-                        env *= Float(max(0, clipFrames - f)) / Float(fadeOutFrames)
-                    }
-                    trackL[dstIdx] += clipSamples.left[actualSrc] * gain * env
-                    trackR[dstIdx] += clipSamples.right[actualSrc] * gain * env
-                }
-            }
-
-            AudioDSPProcessor.process(effects: track.effects, left: &trackL, right: &trackR, sampleRate: sampleRate)
+            let dry = renderTrackDry(
+                track: track,
+                document: document,
+                project: project,
+                packageURL: packageURL,
+                totalFrames: totalFrames,
+                sampleRate: sampleRate,
+                includeAUv3: true
+            )
+            let trackL = dry.left
+            let trackR = dry.right
 
             // Store mono sidechain reference buffer if any track keys from this track
             var keyMono = [Float](repeating: 0, count: totalFrames)
@@ -482,10 +635,19 @@ public final class AudioEngineManager {
     public private(set) var meterLevelLeft: Float = 0
     public private(set) var meterLevelRight: Float = 0
 
+    private struct LiveTrackStrip {
+        let trackID: UUID
+        let playerNode: AVAudioPlayerNode
+        let eqNode: AVAudioUnitEQ
+        let auv3Units: [(insertID: UUID, unit: AVAudioUnit)]
+        let mixerNode: AVAudioMixerNode
+    }
+
     private var engine = AVAudioEngine()
     private var playerNode = AVAudioPlayerNode()
     private var masterEQ = AVAudioUnitEQ(numberOfBands: 3)
     private var masterReverb = AVAudioUnitReverb()
+    private var liveTrackStrips: [UUID: LiveTrackStrip] = [:]
     private var recordingFile: AVAudioFile?
     private var recordingAssetURL: URL?
     private var playbackCompletion: (() -> Void)?
@@ -495,15 +657,18 @@ public final class AudioEngineManager {
     private var playbackWallStart: CFTimeInterval = 0
     private var activeChunkRenderer: (@Sendable (Double, Double) -> (left: [Float], right: [Float]))?
 
+    public var liveTrackStripCount: Int { liveTrackStrips.count }
+
     public init() {}
 
     /// Hardware-clock-accurate playback playhead position in seconds (zero A/V drift).
     public var currentPlaybackSeconds: Double? {
         guard isPlaying else { return nil }
+        let activePlayer = liveTrackStrips.values.first?.playerNode ?? playerNode
         let elapsed: Double
-        if let nodeTime = playerNode.lastRenderTime,
+        if let nodeTime = activePlayer.lastRenderTime,
            nodeTime.isSampleTimeValid,
-           let playerTime = playerNode.playerTime(forNodeTime: nodeTime),
+           let playerTime = activePlayer.playerTime(forNodeTime: nodeTime),
            playerTime.sampleRate > 0 {
             elapsed = max(0, Double(playerTime.sampleTime) / playerTime.sampleRate)
         } else {
@@ -514,6 +679,202 @@ public final class AudioEngineManager {
 
     public func instantiateAUv3(componentDescription: AudioComponentDescription) async throws -> AVAudioUnit {
         try await AVAudioUnit.instantiate(with: componentDescription, options: [])
+    }
+
+    /// Builds a true per-track live `AVAudioEngine` node graph:
+    /// `AVAudioPlayerNode -> AVAudioUnitEQ -> [AUv3 Insert Chain] -> AVAudioMixerNode -> mainMixerNode`.
+    /// When `startHardwareEngine` is true, starts hardware playback from `fromSeconds` with zero-latency live fader/pan/EQ/AUv3 control.
+    public func buildRealtimeGraph(
+        document: AudioDocument,
+        project: LumaProject?,
+        packageURL: URL?,
+        startHardwareEngine: Bool = true,
+        fromSeconds startTime: Double = 0,
+        onFinished: (@MainActor () -> Void)? = nil
+    ) async {
+        stopPlayback()
+        let sr = max(22050, document.sampleRate)
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: sr, channels: 2) else { return }
+
+        engine = AVAudioEngine()
+        playerNode = AVAudioPlayerNode()
+        streamingDurationSeconds = max(1.0, document.durationSeconds)
+        playbackOriginSeconds = max(0, min(streamingDurationSeconds, startTime))
+        playbackWallStart = CACurrentMediaTime()
+        playbackCompletion = onFinished
+
+        let anySolo = document.tracks.contains { $0.isSolo }
+        let totalFrames = Int(ceil(streamingDurationSeconds * sr))
+        var scheduledStrips: [(LiveTrackStrip, AVAudioPCMBuffer)] = []
+
+        for track in document.tracks where track.kind != .bus {
+            let pNode = AVAudioPlayerNode()
+            let eqNode = AVAudioUnitEQ(numberOfBands: 3)
+            configureEQNode(eqNode, from: track.effects)
+
+            let stripMixer = AVAudioMixerNode()
+            let audible = !track.isMuted && (!anySolo || track.isSolo)
+            stripMixer.outputVolume = audible ? Float(max(0, min(2.0, track.volume))) : 0
+            stripMixer.pan = Float(max(-1.0, min(1.0, track.pan)))
+
+            engine.attach(pNode)
+            engine.attach(eqNode)
+            engine.attach(stripMixer)
+
+            var attachedAUs: [(insertID: UUID, unit: AVAudioUnit)] = []
+            for ins in track.auv3Inserts {
+                let desc = AudioComponentDescription(
+                    componentType: ins.componentType,
+                    componentSubType: ins.componentSubType,
+                    componentManufacturer: ins.componentManufacturer,
+                    componentFlags: 0,
+                    componentFlagsMask: 0
+                )
+                if let au = try? await AVAudioUnit.instantiate(with: desc, options: []) {
+                    if let b64 = ins.fullStateBase64 {
+                        _ = AudioOfflineMixer.restoreFullState(b64, onto: au)
+                    }
+                    au.auAudioUnit.shouldBypassEffect = ins.isBypassed
+                    engine.attach(au)
+                    attachedAUs.append((ins.id, au))
+                }
+            }
+
+            engine.connect(pNode, to: eqNode, format: format)
+            var prev: AVAudioNode = eqNode
+            for (_, au) in attachedAUs {
+                engine.connect(prev, to: au, format: format)
+                prev = au
+            }
+            engine.connect(prev, to: stripMixer, format: format)
+            engine.connect(stripMixer, to: engine.mainMixerNode, format: format)
+
+            let strip = LiveTrackStrip(
+                trackID: track.id,
+                playerNode: pNode,
+                eqNode: eqNode,
+                auv3Units: attachedAUs,
+                mixerNode: stripMixer
+            )
+            liveTrackStrips[track.id] = strip
+
+            if startHardwareEngine {
+                let dry = AudioOfflineMixer.renderTrackDry(
+                    track: track,
+                    document: document,
+                    project: project,
+                    packageURL: packageURL,
+                    totalFrames: totalFrames,
+                    sampleRate: sr,
+                    includeAUv3: false // Live graph processes AUv3 in real time!
+                )
+                let startSample = min(dry.left.count, max(0, Int(playbackOriginSeconds * sr)))
+                let remFrames = max(1, dry.left.count - startSample)
+                if let pcm = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(remFrames)),
+                   let ch = pcm.floatChannelData {
+                    pcm.frameLength = AVAudioFrameCount(remFrames)
+                    for i in 0..<remFrames {
+                        let sIdx = startSample + i
+                        ch[0][i] = sIdx < dry.left.count ? dry.left[sIdx] : 0
+                        ch[1][i] = sIdx < dry.right.count ? dry.right[sIdx] : 0
+                    }
+                    scheduledStrips.append((strip, pcm))
+                }
+            }
+        }
+
+        guard startHardwareEngine else { return }
+
+        engine.mainMixerNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] tapBuffer, _ in
+            guard let ch = tapBuffer.floatChannelData else { return }
+            let frames = Int(tapBuffer.frameLength)
+            var peakL: Float = 0, peakR: Float = 0
+            for i in 0..<frames {
+                peakL = max(peakL, abs(ch[0][i]))
+                if tapBuffer.format.channelCount > 1 { peakR = max(peakR, abs(ch[1][i])) }
+            }
+            Task { @MainActor [weak self] in
+                self?.meterLevelLeft = peakL
+                self?.meterLevelRight = tapBuffer.format.channelCount > 1 ? peakR : peakL
+            }
+        }
+
+        do {
+            try engine.start()
+            isPlaying = true
+            for (idx, item) in scheduledStrips.enumerated() {
+                let isPrimary = (idx == 0)
+                item.0.playerNode.scheduleBuffer(item.1, at: nil, options: [], completionCallbackType: .dataPlayedBack) { [weak self] _ in
+                    guard isPrimary else { return }
+                    Task { @MainActor [weak self] in
+                        guard let self, self.isPlaying else { return }
+                        self.stopPlayback()
+                        self.playbackCompletion?()
+                    }
+                }
+            }
+            for item in scheduledStrips {
+                item.0.playerNode.play()
+            }
+        } catch {
+            isPlaying = false
+            liveTrackStrips.removeAll()
+        }
+    }
+
+    public func updateLiveTrackMix(trackID: UUID, volume: Double, pan: Double, isMuted: Bool, isSolo: Bool, allTracks: [AudioTrack]) {
+        let anySolo = allTracks.contains { $0.isSolo || ($0.id == trackID && isSolo) }
+        for (id, strip) in liveTrackStrips {
+            if id == trackID {
+                let audible = !isMuted && (!anySolo || isSolo)
+                strip.mixerNode.outputVolume = audible ? Float(max(0, min(2.0, volume))) : 0
+                strip.mixerNode.pan = Float(max(-1.0, min(1.0, pan)))
+            } else if let tr = allTracks.first(where: { $0.id == id }) {
+                let audible = !tr.isMuted && (!anySolo || tr.isSolo)
+                strip.mixerNode.outputVolume = audible ? Float(max(0, min(2.0, tr.volume))) : 0
+            }
+        }
+    }
+
+    public func updateLiveTrackEQ(trackID: UUID, lowDB: Double, midDB: Double, highDB: Double) {
+        guard let strip = liveTrackStrips[trackID], strip.eqNode.bands.count >= 3 else { return }
+        strip.eqNode.bands[0].gain = Float(max(-24, min(24, lowDB)))
+        strip.eqNode.bands[1].gain = Float(max(-24, min(24, midDB)))
+        strip.eqNode.bands[2].gain = Float(max(-24, min(24, highDB)))
+    }
+
+    public func setLiveAUv3Bypass(trackID: UUID, insertID: UUID, isBypassed: Bool) {
+        guard let strip = liveTrackStrips[trackID],
+              let match = strip.auv3Units.first(where: { $0.insertID == insertID }) else { return }
+        match.unit.auAudioUnit.shouldBypassEffect = isBypassed
+    }
+
+    public func liveAUv3Unit(trackID: UUID, insertID: UUID) -> AVAudioUnit? {
+        liveTrackStrips[trackID]?.auv3Units.first(where: { $0.insertID == insertID })?.unit
+    }
+
+    private func configureEQNode(_ eqNode: AVAudioUnitEQ, from effects: [EffectInstance]) {
+        let eqFX = effects.first { $0.effectID == "audio.eq10" && $0.isEnabled }
+        let low = eqFX?.parameters["lowGainDB"]?.doubleValue ?? 0
+        let mid = eqFX?.parameters["midGainDB"]?.doubleValue ?? 0
+        let high = eqFX?.parameters["highGainDB"]?.doubleValue ?? 0
+        if eqNode.bands.count >= 3 {
+            eqNode.bands[0].filterType = .lowShelf
+            eqNode.bands[0].frequency = 100
+            eqNode.bands[0].gain = Float(low)
+            eqNode.bands[0].bypass = false
+
+            eqNode.bands[1].filterType = .parametric
+            eqNode.bands[1].frequency = 1000
+            eqNode.bands[1].bandwidth = 1.0
+            eqNode.bands[1].gain = Float(mid)
+            eqNode.bands[1].bypass = false
+
+            eqNode.bands[2].filterType = .highShelf
+            eqNode.bands[2].frequency = 8000
+            eqNode.bands[2].gain = Float(high)
+            eqNode.bands[2].bypass = false
+        }
     }
 
     public nonisolated func renderOfflineMix(
@@ -545,6 +906,20 @@ public final class AudioEngineManager {
     }
 
     public func play(document: AudioDocument, project: LumaProject?, packageURL: URL?, fromSeconds startTime: Double = 0, onFinished: (@MainActor () -> Void)? = nil) {
+        let usesRealtimeGraph = document.tracks.contains { $0.kind != .bus && (!$0.auv3Inserts.isEmpty || !$0.clips.isEmpty || !$0.midiNotes.isEmpty) }
+        if usesRealtimeGraph && !document.metronomeEnabled && !document.tracks.contains(where: { $0.kind == .bus || $0.sidechainSourceTrackID != nil }) {
+            Task { [weak self] in
+                await self?.buildRealtimeGraph(
+                    document: document,
+                    project: project,
+                    packageURL: packageURL,
+                    startHardwareEngine: true,
+                    fromSeconds: startTime,
+                    onFinished: onFinished
+                )
+            }
+            return
+        }
         let sampleRate = max(22050, document.sampleRate)
         playStream(
             durationSeconds: max(1.0, document.durationSeconds),
@@ -660,6 +1035,10 @@ public final class AudioEngineManager {
         isPlaying = false
         activeChunkRenderer = nil
         playerNode.stop()
+        for strip in liveTrackStrips.values {
+            strip.playerNode.stop()
+        }
+        liveTrackStrips.removeAll()
         engine.mainMixerNode.removeTap(onBus: 0)
         engine.stop()
         meterLevelLeft = 0

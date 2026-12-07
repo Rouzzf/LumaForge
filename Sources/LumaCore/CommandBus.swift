@@ -200,6 +200,14 @@ public enum ActionCatalog {
         StudioActionDescriptor(id: "video.markIn", titleKey: "video.markIn", categoryKey: "cat.video", shortcutHint: "I", iconName: "bracket.square", studioScope: .video),
         StudioActionDescriptor(id: "video.markOut", titleKey: "video.markOut", categoryKey: "cat.video", shortcutHint: "O", iconName: "bracket.square", studioScope: .video),
         StudioActionDescriptor(id: "video.extractRange", titleKey: "video.extractRange", categoryKey: "cat.video", shortcutHint: "", iconName: "scissors.badge.ellipsis", studioScope: .video),
-        StudioActionDescriptor(id: "audio.quantizeMIDI", titleKey: "audio.quantize", categoryKey: "cat.audio", shortcutHint: "", iconName: "grid", studioScope: .audio)
+        StudioActionDescriptor(id: "audio.quantizeMIDI", titleKey: "audio.quantize", categoryKey: "cat.audio", shortcutHint: "", iconName: "grid", studioScope: .audio),
+        StudioActionDescriptor(id: "audio.addAUv3Insert", titleKey: "audio.addInsert", categoryKey: "cat.audio", shortcutHint: "", iconName: "waveform.badge.plus", studioScope: .audio),
+        StudioActionDescriptor(id: "image.createComponent", titleKey: "design.createComponent", categoryKey: "cat.image", shortcutHint: "⌥⌘K", iconName: "square.grid.3x3.topleft.filled", studioScope: .image),
+        StudioActionDescriptor(id: "image.toggleTheme", titleKey: "design.theme.dark", categoryKey: "cat.image", shortcutHint: "", iconName: "circle.lefthalf.filled", studioScope: .image),
+        StudioActionDescriptor(id: "image.exportPSD", titleKey: "export.psd", categoryKey: "cat.file", shortcutHint: "", iconName: "doc.richtext", studioScope: .image),
+        StudioActionDescriptor(id: "image.contentAwareFill", titleKey: "image.contentAwareFill", categoryKey: "cat.image", shortcutHint: "", iconName: "wand.and.stars", studioScope: .image),
+        StudioActionDescriptor(id: "video.trackObject", titleKey: "video.motionTrack", categoryKey: "cat.video", shortcutHint: "", iconName: "viewfinder.circle", studioScope: .video),
+        StudioActionDescriptor(id: "video.makeCompoundClip", titleKey: "video.compoundClip", categoryKey: "cat.video", shortcutHint: "⌥G", iconName: "rectangle.stack", studioScope: .video),
+        StudioActionDescriptor(id: "video.exportEDL", titleKey: "export.edl", categoryKey: "cat.file", shortcutHint: "", iconName: "doc.plaintext", studioScope: .video)
     ]
 }

@@ -184,6 +184,11 @@ public final class RenderEngine: @unchecked Sendable {
                 layerImage = applyPaintStrokes(layer.paintStrokes, onto: layerImage, canvasExtent: extent, layer: layer)
             }
 
+            // Non-destructive GPU Liquify mesh warps
+            if !layer.liquifyWarps.isEmpty {
+                layerImage = applyLiquifyWarps(layer.liquifyWarps, to: layerImage, canvasExtent: extent)
+            }
+
             // Color grading (non-RAW color adjustments)
             if !layer.colorAdjustments.isNeutral {
                 layerImage = applyColorAdjustments(layer.colorAdjustments, to: layerImage, project: project, packageURL: packageURL)
@@ -243,6 +248,283 @@ public final class RenderEngine: @unchecked Sendable {
             return convertCGImage(cg, to: cmykSpace, alphaInfo: .none) ?? cg
         }
         return cg
+    }
+
+    public func applyLiquifyWarps(_ warps: [LiquifyWarpSpec], to image: CIImage, canvasExtent: CGRect) -> CIImage {
+        var current = image
+        let minSide = max(16.0, min(canvasExtent.width, canvasExtent.height))
+        for warp in warps {
+            let cx = canvasExtent.minX + warp.centerX * canvasExtent.width
+            let cy = canvasExtent.minY + (1.0 - warp.centerY) * canvasExtent.height
+            let radius = max(12.0, warp.radius * minSide)
+            let center = CIVector(x: cx, y: cy)
+            switch warp.kind {
+            case .bloat:
+                if let f = CIFilter(name: "CIBumpDistortion", parameters: [
+                    kCIInputImageKey: current,
+                    kCIInputCenterKey: center,
+                    kCIInputRadiusKey: radius,
+                    kCIInputScaleKey: max(0.05, min(1.0, warp.strength))
+                ])?.outputImage {
+                    current = f.cropped(to: canvasExtent)
+                }
+            case .pinch:
+                if let f = CIFilter(name: "CIBumpDistortion", parameters: [
+                    kCIInputImageKey: current,
+                    kCIInputCenterKey: center,
+                    kCIInputRadiusKey: radius,
+                    kCIInputScaleKey: -max(0.05, min(1.0, warp.strength))
+                ])?.outputImage {
+                    current = f.cropped(to: canvasExtent)
+                }
+            case .twirl:
+                if let f = CIFilter(name: "CITwirlDistortion", parameters: [
+                    kCIInputImageKey: current,
+                    kCIInputCenterKey: center,
+                    kCIInputRadiusKey: radius,
+                    kCIInputAngleKey: warp.strength * Double.pi
+                ])?.outputImage {
+                    current = f.cropped(to: canvasExtent)
+                }
+            case .push:
+                let angle = (abs(warp.deltaX) > 0.0001 || abs(warp.deltaY) > 0.0001)
+                    ? atan2(-warp.deltaY, warp.deltaX)
+                    : 0
+                if let f = CIFilter(name: "CIBumpDistortionLinear", parameters: [
+                    kCIInputImageKey: current,
+                    kCIInputCenterKey: center,
+                    kCIInputRadiusKey: radius,
+                    kCIInputAngleKey: angle,
+                    kCIInputScaleKey: max(0.05, min(1.0, warp.strength))
+                ])?.outputImage {
+                    current = f.cropped(to: canvasExtent)
+                }
+            }
+        }
+        return current.cropped(to: canvasExtent)
+    }
+
+    /// Harmonic Poisson boundary-diffusion inpainting for Content-Aware Fill inside `maskRect`.
+    public static func contentAwareInpaint(
+        rgba: inout [UInt8],
+        width: Int,
+        height: Int,
+        maskRect: CGRect,
+        iterations: Int = 24
+    ) {
+        guard width > 4, height > 4, rgba.count >= width * height * 4 else { return }
+        let x0 = max(1, min(width - 2, Int(floor(maskRect.minX))))
+        let x1 = max(x0 + 1, min(width - 1, Int(ceil(maskRect.maxX))))
+        let y0 = max(1, min(height - 2, Int(floor(maskRect.minY))))
+        let y1 = max(y0 + 1, min(height - 1, Int(ceil(maskRect.maxY))))
+        let spanX = max(1.0, Float(x1 - x0))
+        let spanY = max(1.0, Float(y1 - y0))
+
+        // Work in Float RGB buffers for smooth convergence without quantization banding
+        var rBuf = [Float](repeating: 0, count: width * height)
+        var gBuf = [Float](repeating: 0, count: width * height)
+        var bBuf = [Float](repeating: 0, count: width * height)
+        for p in 0..<(width * height) {
+            rBuf[p] = Float(rgba[p * 4])
+            gBuf[p] = Float(rgba[p * 4 + 1])
+            bBuf[p] = Float(rgba[p * 4 + 2])
+        }
+
+        // Initialize mask interior by bilinear interpolation of the 4 surrounding perimeter edges
+        for y in y0..<y1 {
+            let ty = Float(y - y0) / spanY
+            let topIdx = (y0 - 1) * width
+            let botIdx = y1 * width
+            let rowLeft = y * width + (x0 - 1)
+            let rowRight = y * width + x1
+            for x in x0..<x1 {
+                let tx = Float(x - x0) / spanX
+                let p = y * width + x
+                let rH = rBuf[rowLeft] * (1 - tx) + rBuf[rowRight] * tx
+                let gH = gBuf[rowLeft] * (1 - tx) + gBuf[rowRight] * tx
+                let bH = bBuf[rowLeft] * (1 - tx) + bBuf[rowRight] * tx
+                let rV = rBuf[topIdx + x] * (1 - ty) + rBuf[botIdx + x] * ty
+                let gV = gBuf[topIdx + x] * (1 - ty) + gBuf[botIdx + x] * ty
+                let bV = bBuf[topIdx + x] * (1 - ty) + bBuf[botIdx + x] * ty
+                rBuf[p] = 0.5 * (rH + rV)
+                gBuf[p] = 0.5 * (gH + gV)
+                bBuf[p] = 0.5 * (bH + bV)
+                rgba[p * 4 + 3] = 255
+            }
+        }
+
+        for _ in 0..<max(4, iterations) {
+            for y in y0..<y1 {
+                for x in x0..<x1 {
+                    let p = y * width + x
+                    rBuf[p] = 0.25 * (rBuf[p - 1] + rBuf[p + 1] + rBuf[p - width] + rBuf[p + width])
+                    gBuf[p] = 0.25 * (gBuf[p - 1] + gBuf[p + 1] + gBuf[p - width] + gBuf[p + width])
+                    bBuf[p] = 0.25 * (bBuf[p - 1] + bBuf[p + 1] + bBuf[p - width] + bBuf[p + width])
+                }
+            }
+        }
+
+        for y in y0..<y1 {
+            for x in x0..<x1 {
+                let p = y * width + x
+                rgba[p * 4] = UInt8(clamping: Int(rBuf[p].rounded()))
+                rgba[p * 4 + 1] = UInt8(clamping: Int(gBuf[p].rounded()))
+                rgba[p * 4 + 2] = UInt8(clamping: Int(bBuf[p].rounded()))
+            }
+        }
+    }
+
+    /// Runs Content-Aware Fill on the specified layer (or full composite if layer has no raster pixels) inside `normalizedRect`.
+    public func renderContentAwareFill(
+        document: ImageDocument,
+        layerID: UUID,
+        normalizedRect: Rect2D,
+        project: LumaProject? = nil,
+        packageURL: URL? = nil
+    ) -> CGImage? {
+        let w = max(8, document.width)
+        let h = max(8, document.height)
+        let extent = CGRect(x: 0, y: 0, width: w, height: h)
+        let srcCI: CIImage
+        if let layer = document.layers.first(where: { $0.id == layerID }),
+           let lCI = renderLayerContent(layer, canvasExtent: extent, project: project, packageURL: packageURL, time: 0, visitedDocIDs: [document.id]) {
+            srcCI = applyTransform(layer.transform, to: lCI, canvasExtent: extent).cropped(to: extent)
+        } else {
+            srcCI = render(document: document, project: project, packageURL: packageURL)
+        }
+
+        let cs = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let cg = ciContext.createCGImage(srcCI, from: extent, format: .RGBA8, colorSpace: cs) else { return nil }
+        var rgba = [UInt8](repeating: 0, count: w * h * 4)
+        guard let ctx = CGContext(
+            data: &rgba,
+            width: w,
+            height: h,
+            bitsPerComponent: 8,
+            bytesPerRow: w * 4,
+            space: cs,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        ctx.draw(cg, in: extent)
+
+        let pxRect = CGRect(
+            x: normalizedRect.x * Double(w),
+            y: normalizedRect.y * Double(h),
+            width: normalizedRect.width * Double(w),
+            height: normalizedRect.height * Double(h)
+        )
+        Self.contentAwareInpaint(rgba: &rgba, width: w, height: h, maskRect: pxRect)
+        return ctx.makeImage()
+    }
+
+    /// Tiled/Level-of-Detail viewport renderer: crops to the visible `viewportNormalizedRect` in lazy CoreImage graph space before rasterizing,
+    /// keeping 8K/16K canvases fluid even at 1:1 pixel zoom.
+    public func renderViewportTile(
+        document: ImageDocument,
+        project: LumaProject? = nil,
+        packageURL: URL? = nil,
+        viewportNormalizedRect: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1),
+        maxOutputDimension: Int = 2048
+    ) -> CGImage? {
+        let fullW = max(2, CGFloat(document.width))
+        let fullH = max(2, CGFloat(document.height))
+        let fullExtent = CGRect(x: 0, y: 0, width: fullW, height: fullH)
+        let fullCI = render(document: document, project: project, packageURL: packageURL)
+
+        let vx = max(0, min(0.99, viewportNormalizedRect.minX))
+        let vy = max(0, min(0.99, viewportNormalizedRect.minY))
+        let vw = max(0.01, min(1.0 - vx, viewportNormalizedRect.width))
+        let vh = max(0.01, min(1.0 - vy, viewportNormalizedRect.height))
+        let cropRect = CGRect(
+            x: (vx * fullW).rounded(.down),
+            y: (vy * fullH).rounded(.down),
+            width: max(2, (vw * fullW).rounded(.up)),
+            height: max(2, (vh * fullH).rounded(.up))
+        ).intersection(fullExtent)
+
+        var tileCI = fullCI.cropped(to: cropRect)
+            .transformed(by: CGAffineTransform(translationX: -cropRect.minX, y: -cropRect.minY))
+        let maxDim = CGFloat(max(64, maxOutputDimension))
+        let longest = max(cropRect.width, cropRect.height)
+        if longest > maxDim {
+            let s = maxDim / longest
+            tileCI = tileCI.transformed(by: CGAffineTransform(scaleX: s, y: s))
+        }
+        let cs = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        return ciContext.createCGImage(tileCI, from: tileCI.extent.integral, format: .RGBA8, colorSpace: cs)
+    }
+
+    /// Exports an `ImageDocument` as a multi-layer Adobe Photoshop `.psd` file preserving layer names, blend modes, visibility, and opacity.
+    public func exportPSD(
+        document: ImageDocument,
+        project: LumaProject? = nil,
+        packageURL: URL? = nil,
+        to url: URL
+    ) throws {
+        let w = max(2, document.width)
+        let h = max(2, document.height)
+        let extent = CGRect(x: 0, y: 0, width: w, height: h)
+        let cs = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+
+        func extractStraightRGBA(_ ci: CIImage) -> [UInt8] {
+            var buf = [UInt8](repeating: 0, count: w * h * 4)
+            if let cg = ciContext.createCGImage(ci.cropped(to: extent), from: extent, format: .RGBA8, colorSpace: cs),
+               let ctx = CGContext(
+                data: &buf,
+                width: w,
+                height: h,
+                bitsPerComponent: 8,
+                bytesPerRow: w * 4,
+                space: cs,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+               ) {
+                ctx.draw(cg, in: extent)
+                for p in 0..<(w * h) {
+                    let a = buf[p * 4 + 3]
+                    if a > 0 && a < 255 {
+                        let inv = 255.0 / Double(a)
+                        buf[p * 4] = UInt8(clamping: Int((Double(buf[p * 4]) * inv).rounded()))
+                        buf[p * 4 + 1] = UInt8(clamping: Int((Double(buf[p * 4 + 1]) * inv).rounded()))
+                        buf[p * 4 + 2] = UInt8(clamping: Int((Double(buf[p * 4 + 2]) * inv).rounded()))
+                    }
+                }
+            }
+            return buf
+        }
+
+        var exportInputs: [PSDImporter.PSDExportLayerInput] = []
+        for layer in document.layers where layer.kind != .adjustment {
+            guard var lImg = renderLayerContent(layer, canvasExtent: extent, project: project, packageURL: packageURL, time: 0, visitedDocIDs: [document.id]) else {
+                continue
+            }
+            if !layer.paintStrokes.isEmpty {
+                lImg = applyPaintStrokes(layer.paintStrokes, onto: lImg, canvasExtent: extent, layer: layer)
+            }
+            if !layer.liquifyWarps.isEmpty {
+                lImg = applyLiquifyWarps(layer.liquifyWarps, to: lImg, canvasExtent: extent)
+            }
+            if !layer.colorAdjustments.isNeutral {
+                lImg = applyColorAdjustments(layer.colorAdjustments, to: lImg, project: project, packageURL: packageURL)
+            }
+            for fx in layer.effects where fx.isEnabled {
+                lImg = applyEffect(fx, to: lImg, canvasExtent: extent, time: 0)
+            }
+            lImg = applyTransform(layer.transform, to: lImg, canvasExtent: extent)
+            if layer.mask.kind != .none {
+                lImg = applyMask(layer.mask, to: lImg, canvasExtent: extent)
+            }
+            exportInputs.append(PSDImporter.PSDExportLayerInput(
+                name: layer.name,
+                rgba: extractStraightRGBA(lImg),
+                opacity: layer.opacity,
+                isVisible: layer.isVisible,
+                blendMode: layer.blendMode
+            ))
+        }
+
+        let mergedCI = render(document: document, project: project, packageURL: packageURL)
+        let mergedRGBA = extractStraightRGBA(mergedCI)
+        try PSDImporter.exportPSD(width: w, height: h, layers: exportInputs, mergedRGBA: mergedRGBA, to: url)
     }
 
     private func convertCGImage(_ cg: CGImage, to space: CGColorSpace, alphaInfo: CGImageAlphaInfo) -> CGImage? {

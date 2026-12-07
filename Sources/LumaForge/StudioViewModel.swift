@@ -25,6 +25,7 @@ public enum ImageTool: String, CaseIterable, Sendable {
     case eraser
     case dodge
     case burn
+    case liquify
     case eyedropper
     case crop
     case text
@@ -89,6 +90,9 @@ public final class StudioViewModel {
     public var brushSize: Double = 28
     public var brushHardness: Double = 0.72
     public var brushColor: ColorRGBA = ColorRGBA(r: 0.25, g: 0.72, b: 1.0, a: 1)
+    public var liquifyKind: LiquifyKind = .push
+    public var liquifyRadius: Double = 0.14
+    public var liquifyStrength: Double = 0.45
     public var magicWandTolerance: Double = 0.14
     public var cloneSourcePoint: CGPoint? = nil
     public var activeLassoPoints: [CurvePoint] = []
@@ -123,6 +127,7 @@ public final class StudioViewModel {
     public var clipThumbnails: [UUID: [CGImage]] = [:]
     public var videoClipWaveforms: [UUID: [Float]] = [:]
     public var timelineZoom: Double = 70.0 // pixels per second
+    public var videoTrimMode: TimelineTrimMode = .select
     public var useProxyMedia: Bool = false
     public var isGeneratingProxies: Bool = false
 
@@ -138,6 +143,8 @@ public final class StudioViewModel {
     private var activePaintStrokeID: UUID?
     private var isMaskPainting: Bool = false
     private var marqueeOriginTopLeft: CGPoint?
+    internal var liquifyOrigin: CGPoint?
+    internal var liquifyCurrent: CGPoint?
     public var exportTask: Task<Void, Never>?
 
     public init(project: LumaProject = .makeStarterProject()) {
@@ -384,7 +391,7 @@ public final class StudioViewModel {
         }
     }
 
-    private func ensureTemporaryPackageIfNeeded() throws -> URL {
+    internal func ensureTemporaryPackageIfNeeded() throws -> URL {
         if let packageURL { return packageURL }
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("LumaForge-Unsaved-\(project.id.uuidString).luma", isDirectory: true)
         try ProjectPackageStore().save(project: project, to: tempDir)
@@ -608,7 +615,7 @@ public final class StudioViewModel {
         }
     }
 
-    private func updateLayerInProject(_ proj: inout LumaProject, layerID: UUID, _ mutate: (inout ImageLayer) -> Void) {
+    internal func updateLayerInProject(_ proj: inout LumaProject, layerID: UUID, _ mutate: (inout ImageLayer) -> Void) {
         let docIdx = proj.imageDocuments.firstIndex(where: { $0.id == proj.activeImageDocID }) ?? 0
         guard docIdx < proj.imageDocuments.count,
               let lIdx = proj.imageDocuments[docIdx].layers.firstIndex(where: { $0.id == layerID }) else { return }
@@ -853,7 +860,7 @@ public final class StudioViewModel {
         videoRenderVersion += 1
         guard let doc = activeVideoDocument else { return }
         if isVideoPlaying {
-            videoPipeline.prefetchAhead(document: doc, project: project, packageURL: packageURL, from: videoPlayhead, frameCount: 8, useProxyMedia: useProxyMedia)
+            videoPipeline.prefetchAhead(document: doc, project: project, packageURL: packageURL, from: videoPlayhead, frameCount: 8, rate: videoPlaybackRate, useProxyMedia: useProxyMedia)
         } else {
             refreshVideoScopes()
         }
@@ -970,6 +977,7 @@ public final class StudioViewModel {
                         packageURL: self.packageURL,
                         from: self.videoPlayhead,
                         frameCount: 8,
+                        rate: self.videoPlaybackRate,
                         useProxyMedia: self.useProxyMedia
                     )
                 }
@@ -1467,6 +1475,12 @@ public final class StudioViewModel {
             activeSelectionPolygon = []
             return
         }
+        if activeImageTool == .liquify {
+            let pt = CGPoint(x: normalizedPoint.x, y: 1.0 - normalizedPoint.y)
+            liquifyOrigin = pt
+            liquifyCurrent = pt
+            return
+        }
         if activeImageTool == .cloneStamp && optionDown {
             cloneSourcePoint = normalizedPoint
             statusMessage = l10n.t("clone.sourceSet")
@@ -1537,6 +1551,10 @@ public final class StudioViewModel {
             activeLassoPoints.append(CurvePoint(x: normalizedPoint.x, y: topY))
             return
         }
+        if activeImageTool == .liquify {
+            liquifyCurrent = CGPoint(x: normalizedPoint.x, y: 1.0 - normalizedPoint.y)
+            return
+        }
         guard let id = selectedLayerID else { return }
         if isMaskPainting {
             mutateWithoutRecording { proj in
@@ -1575,6 +1593,18 @@ public final class StudioViewModel {
                 activeSelectionPolygon = activeLassoPoints
             }
             activeLassoPoints = []
+            return
+        }
+        if activeImageTool == .liquify {
+            if let origin = liquifyOrigin {
+                let endPt = liquifyCurrent ?? origin
+                applyLiquifyStroke(
+                    normalizedCenter: origin,
+                    delta: CGSize(width: endPt.x - origin.x, height: endPt.y - origin.y)
+                )
+            }
+            liquifyOrigin = nil
+            liquifyCurrent = nil
             return
         }
         isMaskPainting = false
@@ -3049,6 +3079,14 @@ public final class StudioViewModel {
                         used.insert(id)
                     case .model3D(let spec):
                         if let mID = spec.assetID { used.insert(mID) }
+                    case .compound(let subClips):
+                        for sub in subClips {
+                            switch sub.sourceKind {
+                            case .videoAsset(let sid), .audioAsset(let sid): used.insert(sid)
+                            case .model3D(let s): if let mid = s.assetID { used.insert(mid) }
+                            default: break
+                            }
+                        }
                     default:
                         break
                     }

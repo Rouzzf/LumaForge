@@ -215,6 +215,65 @@ public struct Model3DSpec: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+public enum DesignThemeMode: String, Codable, CaseIterable, Sendable {
+    case light
+    case dark
+
+    public var localizationKey: String { "design.theme.\(rawValue)" }
+}
+
+public enum LiquifyKind: String, Codable, CaseIterable, Sendable {
+    case push
+    case bloat
+    case pinch
+    case twirl
+
+    public var localizationKey: String { "image.liquify.\(rawValue)" }
+}
+
+public struct LiquifyWarpSpec: Codable, Equatable, Hashable, Sendable, Identifiable {
+    public var id: UUID
+    public var kind: LiquifyKind
+    public var centerX: Double
+    public var centerY: Double
+    public var radius: Double
+    public var strength: Double
+    public var deltaX: Double
+    public var deltaY: Double
+
+    public init(
+        id: UUID = UUID(),
+        kind: LiquifyKind = .push,
+        centerX: Double,
+        centerY: Double,
+        radius: Double = 0.14,
+        strength: Double = 0.45,
+        deltaX: Double = 0,
+        deltaY: Double = 0
+    ) {
+        self.id = id
+        self.kind = kind
+        self.centerX = centerX
+        self.centerY = centerY
+        self.radius = radius
+        self.strength = strength
+        self.deltaX = deltaX
+        self.deltaY = deltaY
+    }
+}
+
+public struct ComponentOverride: Codable, Equatable, Hashable, Sendable {
+    public var text: String?
+    public var fillColor: ColorRGBA?
+    public var opacity: Double?
+
+    public init(text: String? = nil, fillColor: ColorRGBA? = nil, opacity: Double? = nil) {
+        self.text = text
+        self.fillColor = fillColor
+        self.opacity = opacity
+    }
+}
+
 public struct ImageLayer: Codable, Equatable, Hashable, Sendable, Identifiable {
     public var id: UUID
     public var name: String
@@ -236,6 +295,11 @@ public struct ImageLayer: Codable, Equatable, Hashable, Sendable, Identifiable {
     public var effects: [EffectInstance]
     public var paintStrokes: [PaintStroke]
     public var children: [ImageLayer]
+    public var designTokenID: UUID?
+    public var componentMasterID: UUID?
+    public var componentVariantName: String?
+    public var componentOverrides: ComponentOverride?
+    public var liquifyWarps: [LiquifyWarpSpec]
 
     public init(
         id: UUID = UUID(),
@@ -257,7 +321,12 @@ public struct ImageLayer: Codable, Equatable, Hashable, Sendable, Identifiable {
         colorAdjustments: ColorAdjustments = .neutral,
         effects: [EffectInstance] = [],
         paintStrokes: [PaintStroke] = [],
-        children: [ImageLayer] = []
+        children: [ImageLayer] = [],
+        designTokenID: UUID? = nil,
+        componentMasterID: UUID? = nil,
+        componentVariantName: String? = nil,
+        componentOverrides: ComponentOverride? = nil,
+        liquifyWarps: [LiquifyWarpSpec] = []
     ) {
         self.id = id
         self.name = name
@@ -279,6 +348,11 @@ public struct ImageLayer: Codable, Equatable, Hashable, Sendable, Identifiable {
         self.effects = effects
         self.paintStrokes = paintStrokes
         self.children = children
+        self.designTokenID = designTokenID
+        self.componentMasterID = componentMasterID
+        self.componentVariantName = componentVariantName
+        self.componentOverrides = componentOverrides
+        self.liquifyWarps = liquifyWarps
     }
 
     public init(from decoder: Decoder) throws {
@@ -303,6 +377,30 @@ public struct ImageLayer: Codable, Equatable, Hashable, Sendable, Identifiable {
         effects = try c.decodeIfPresent([EffectInstance].self, forKey: .effects) ?? []
         paintStrokes = try c.decodeIfPresent([PaintStroke].self, forKey: .paintStrokes) ?? []
         children = try c.decodeIfPresent([ImageLayer].self, forKey: .children) ?? []
+        designTokenID = try c.decodeIfPresent(UUID.self, forKey: .designTokenID)
+        componentMasterID = try c.decodeIfPresent(UUID.self, forKey: .componentMasterID)
+        componentVariantName = try c.decodeIfPresent(String.self, forKey: .componentVariantName)
+        componentOverrides = try c.decodeIfPresent(ComponentOverride.self, forKey: .componentOverrides)
+        liquifyWarps = try c.decodeIfPresent([LiquifyWarpSpec].self, forKey: .liquifyWarps) ?? []
+    }
+}
+
+public struct ComponentDefinition: Codable, Equatable, Hashable, Sendable, Identifiable {
+    public var id: UUID
+    public var name: String
+    public var variantName: String
+    public var templateLayer: ImageLayer
+
+    public init(
+        id: UUID = UUID(),
+        name: String,
+        variantName: String = "Default",
+        templateLayer: ImageLayer
+    ) {
+        self.id = id
+        self.name = name
+        self.variantName = variantName
+        self.templateLayer = templateLayer
     }
 }
 
@@ -452,6 +550,37 @@ public enum AudioTrackKind: String, Codable, CaseIterable, Sendable {
     public var localizationKey: String { "audio.trackKind.\(rawValue)" }
 }
 
+public struct AUv3InsertSpec: Codable, Equatable, Hashable, Sendable, Identifiable {
+    public var id: UUID
+    public var name: String
+    public var manufacturer: String
+    public var componentType: UInt32
+    public var componentSubType: UInt32
+    public var componentManufacturer: UInt32
+    public var isBypassed: Bool
+    public var fullStateBase64: String?
+
+    public init(
+        id: UUID = UUID(),
+        name: String,
+        manufacturer: String,
+        componentType: UInt32,
+        componentSubType: UInt32,
+        componentManufacturer: UInt32,
+        isBypassed: Bool = false,
+        fullStateBase64: String? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.manufacturer = manufacturer
+        self.componentType = componentType
+        self.componentSubType = componentSubType
+        self.componentManufacturer = componentManufacturer
+        self.isBypassed = isBypassed
+        self.fullStateBase64 = fullStateBase64
+    }
+}
+
 public struct AudioTrack: Codable, Equatable, Hashable, Sendable, Identifiable {
     public var id: UUID
     public var name: String
@@ -470,6 +599,7 @@ public struct AudioTrack: Codable, Equatable, Hashable, Sendable, Identifiable {
     public var sendBusID: UUID?
     public var sendLevel: Double
     public var sidechainSourceTrackID: UUID?
+    public var auv3Inserts: [AUv3InsertSpec]
 
     public init(
         id: UUID = UUID(),
@@ -488,7 +618,8 @@ public struct AudioTrack: Codable, Equatable, Hashable, Sendable, Identifiable {
         volumeAutomation: [Keyframe<Double>] = [],
         sendBusID: UUID? = nil,
         sendLevel: Double = 0.0,
-        sidechainSourceTrackID: UUID? = nil
+        sidechainSourceTrackID: UUID? = nil,
+        auv3Inserts: [AUv3InsertSpec] = []
     ) {
         self.id = id
         self.name = name
@@ -507,6 +638,7 @@ public struct AudioTrack: Codable, Equatable, Hashable, Sendable, Identifiable {
         self.sendBusID = sendBusID
         self.sendLevel = sendLevel
         self.sidechainSourceTrackID = sidechainSourceTrackID
+        self.auv3Inserts = auv3Inserts
     }
 
     public init(from decoder: Decoder) throws {
@@ -528,6 +660,7 @@ public struct AudioTrack: Codable, Equatable, Hashable, Sendable, Identifiable {
         sendBusID = try c.decodeIfPresent(UUID.self, forKey: .sendBusID)
         sendLevel = try c.decodeIfPresent(Double.self, forKey: .sendLevel) ?? 0.0
         sidechainSourceTrackID = try c.decodeIfPresent(UUID.self, forKey: .sidechainSourceTrackID)
+        auv3Inserts = try c.decodeIfPresent([AUv3InsertSpec].self, forKey: .auv3Inserts) ?? []
     }
 }
 
@@ -571,6 +704,16 @@ public struct AudioDocument: Codable, Equatable, Hashable, Sendable, Identifiabl
 
 // MARK: - Video Timeline Models
 
+public enum TimelineTrimMode: String, Codable, CaseIterable, Sendable {
+    case select
+    case ripple
+    case roll
+    case slip
+    case slide
+
+    public var localizationKey: String { "video.trim.\(rawValue)" }
+}
+
 public enum VideoClipSourceKind: Codable, Equatable, Hashable, Sendable {
     case videoAsset(UUID)
     case audioAsset(UUID)
@@ -579,6 +722,7 @@ public enum VideoClipSourceKind: Codable, Equatable, Hashable, Sendable {
     case textTitle(TextStyleSpec)
     case model3D(Model3DSpec)
     case adjustment
+    case compound(clips: [VideoClip])
 }
 
 public struct TransitionSpec: Codable, Equatable, Hashable, Sendable {
@@ -819,29 +963,51 @@ public struct ColorToken: Codable, Equatable, Hashable, Sendable, Identifiable {
     public var id: UUID
     public var name: String
     public var color: ColorRGBA
+    public var darkColor: ColorRGBA?
 
-    public init(id: UUID = UUID(), name: String, color: ColorRGBA) {
+    public init(id: UUID = UUID(), name: String, color: ColorRGBA, darkColor: ColorRGBA? = nil) {
         self.id = id
         self.name = name
         self.color = color
+        self.darkColor = darkColor
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        color = try c.decode(ColorRGBA.self, forKey: .color)
+        darkColor = try c.decodeIfPresent(ColorRGBA.self, forKey: .darkColor)
+    }
+
+    public func resolvedColor(for theme: DesignThemeMode) -> ColorRGBA {
+        theme == .dark ? (darkColor ?? color) : color
     }
 }
 
 public struct DesignTokenLibrary: Codable, Equatable, Hashable, Sendable {
     public var colors: [ColorToken]
+    public var activeTheme: DesignThemeMode
 
-    public init(colors: [ColorToken]) {
+    public init(colors: [ColorToken], activeTheme: DesignThemeMode = .dark) {
         self.colors = colors
+        self.activeTheme = activeTheme
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        colors = try c.decodeIfPresent([ColorToken].self, forKey: .colors) ?? Self.starterDefaults.colors
+        activeTheme = try c.decodeIfPresent(DesignThemeMode.self, forKey: .activeTheme) ?? .dark
     }
 
     public static let starterDefaults = DesignTokenLibrary(colors: [
-        ColorToken(name: "Primary Blue", color: ColorRGBA(r: 0.16, g: 0.52, b: 1.0, a: 1.0)),
-        ColorToken(name: "Electric Purple", color: ColorRGBA(r: 0.56, g: 0.24, b: 0.94, a: 1.0)),
-        ColorToken(name: "Cyan Accent", color: ColorRGBA(r: 0.20, g: 0.84, b: 0.96, a: 1.0)),
-        ColorToken(name: "Coral Alert", color: ColorRGBA(r: 0.96, g: 0.36, b: 0.34, a: 1.0)),
-        ColorToken(name: "Surface Dark", color: ColorRGBA(r: 0.08, g: 0.10, b: 0.15, a: 1.0)),
-        ColorToken(name: "Pure White", color: .white)
-    ])
+        ColorToken(name: "Primary Blue", color: ColorRGBA(r: 0.12, g: 0.45, b: 0.96, a: 1.0), darkColor: ColorRGBA(r: 0.24, g: 0.58, b: 1.0, a: 1.0)),
+        ColorToken(name: "Electric Purple", color: ColorRGBA(r: 0.48, g: 0.18, b: 0.88, a: 1.0), darkColor: ColorRGBA(r: 0.62, g: 0.34, b: 0.98, a: 1.0)),
+        ColorToken(name: "Cyan Accent", color: ColorRGBA(r: 0.06, g: 0.68, b: 0.82, a: 1.0), darkColor: ColorRGBA(r: 0.20, g: 0.84, b: 0.96, a: 1.0)),
+        ColorToken(name: "Coral Alert", color: ColorRGBA(r: 0.88, g: 0.24, b: 0.24, a: 1.0), darkColor: ColorRGBA(r: 0.96, g: 0.36, b: 0.34, a: 1.0)),
+        ColorToken(name: "Surface Canvas", color: ColorRGBA(r: 0.95, g: 0.96, b: 0.97, a: 1.0), darkColor: ColorRGBA(r: 0.08, g: 0.10, b: 0.15, a: 1.0)),
+        ColorToken(name: "Foreground Ink", color: ColorRGBA(r: 0.09, g: 0.11, b: 0.15, a: 1.0), darkColor: .white)
+    ], activeTheme: .dark)
 }
 
 // MARK: - Root Project Container
@@ -863,6 +1029,7 @@ public struct LumaProject: Codable, Equatable, Sendable, Identifiable {
     public var activeAudioDocID: UUID?
     public var activeVideoDocID: UUID?
     public var designTokens: DesignTokenLibrary
+    public var components: [ComponentDefinition]
 
     public init(
         schemaVersion: Int = LumaProject.currentSchemaVersion,
@@ -878,7 +1045,8 @@ public struct LumaProject: Codable, Equatable, Sendable, Identifiable {
         activeImageDocID: UUID? = nil,
         activeAudioDocID: UUID? = nil,
         activeVideoDocID: UUID? = nil,
-        designTokens: DesignTokenLibrary = .starterDefaults
+        designTokens: DesignTokenLibrary = .starterDefaults,
+        components: [ComponentDefinition] = []
     ) {
         self.schemaVersion = schemaVersion
         self.id = id
@@ -894,6 +1062,7 @@ public struct LumaProject: Codable, Equatable, Sendable, Identifiable {
         self.activeAudioDocID = activeAudioDocID
         self.activeVideoDocID = activeVideoDocID
         self.designTokens = designTokens
+        self.components = components
     }
 
     public init(from decoder: Decoder) throws {
@@ -912,6 +1081,7 @@ public struct LumaProject: Codable, Equatable, Sendable, Identifiable {
         activeAudioDocID = try c.decodeIfPresent(UUID.self, forKey: .activeAudioDocID)
         activeVideoDocID = try c.decodeIfPresent(UUID.self, forKey: .activeVideoDocID)
         designTokens = try c.decodeIfPresent(DesignTokenLibrary.self, forKey: .designTokens) ?? .starterDefaults
+        components = try c.decodeIfPresent([ComponentDefinition].self, forKey: .components) ?? []
     }
 
     public func imageDocument(id: UUID) -> ImageDocument? {

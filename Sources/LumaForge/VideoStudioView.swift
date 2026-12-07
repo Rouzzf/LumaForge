@@ -203,6 +203,21 @@ struct VideoStudioView: View {
 
                 Spacer(minLength: 8)
 
+                Picker("", selection: $vm.videoTrimMode) {
+                    ForEach(TimelineTrimMode.allCases, id: \.self) { m in
+                        Text(vm.l10n.t(m.localizationKey)).tag(m)
+                    }
+                }
+                .labelsHidden()
+                .controlSize(.mini)
+                .frame(width: 96)
+                .help(vm.l10n.t("video.trimMode"))
+
+                if let clipID = vm.selectedVideoClipID, vm.videoTrimMode != .select {
+                    Button("-0.5s") { vm.applyTrimAction(clipID: clipID, deltaSeconds: -0.5) }.controlSize(.mini)
+                    Button("+0.5s") { vm.applyTrimAction(clipID: clipID, deltaSeconds: 0.5) }.controlSize(.mini)
+                }
+
                 if vm.isVideoPlaying || abs(vm.videoPlaybackRate - 1.0) > 0.1 {
                     Text(String(format: "%.1fx", vm.videoPlaybackRate))
                         .font(.system(size: 10, weight: .bold, design: .monospaced))
@@ -453,6 +468,24 @@ struct VideoStudioView: View {
                 .controlSize(.small)
             }
 
+            HStack(spacing: 6) {
+                Button {
+                    vm.createCompoundClipFromSelectedTrack()
+                } label: {
+                    Label(vm.l10n.t("video.compoundClip"), systemImage: "rectangle.stack")
+                        .font(.system(size: 10.5))
+                }
+                .controlSize(.small)
+
+                Button {
+                    vm.runVisionMotionTrackOnSelectedClip()
+                } label: {
+                    Label(vm.l10n.t("video.motionTrack"), systemImage: "viewfinder.circle")
+                        .font(.system(size: 10.5))
+                }
+                .controlSize(.small)
+            }
+
             HStack {
                 Text(vm.l10n.t("video.speedRamp")).font(.system(size: 11)).foregroundStyle(.secondary)
                 Spacer()
@@ -667,6 +700,7 @@ struct VideoStudioView: View {
         case .textTitle: return .purple
         case .model3D: return .orange
         case .adjustment: return .pink
+        case .compound: return .mint
         }
     }
 }

@@ -175,6 +175,23 @@ public final class TimelineCompositor: @unchecked Sendable {
 
         case .audioAsset, .audioDocument, .adjustment:
             return nil
+
+        case .compound(let subClips):
+            let subDoc = VideoDocument(
+                name: clip.name,
+                width: Int(extent.width),
+                height: Int(extent.height),
+                fps: 30.0,
+                backgroundColor: .clear,
+                tracks: [TimelineTrack(name: "Compound", kind: .video, clips: subClips)]
+            )
+            return renderFrame(
+                document: subDoc,
+                project: project,
+                packageURL: packageURL,
+                at: sourceTime,
+                useProxyMedia: useProxyMedia
+            )
         }
     }
 

@@ -256,6 +256,85 @@ public enum TimelineMath {
         }
         return touched
     }
+
+    /// Ripple-trims a clip's duration and shifts all subsequent clips on the same track cleanly.
+    @discardableResult
+    public static func rippleTrim(clipID: UUID, newDuration: Double, in track: inout TimelineTrack) -> Bool {
+        guard let idx = track.clips.firstIndex(where: { $0.id == clipID }) else { return false }
+        let oldDuration = track.clips[idx].duration
+        let oldEnd = track.clips[idx].startTime + oldDuration
+        let clampedDuration = max(0.1, newDuration)
+        let delta = clampedDuration - oldDuration
+        guard abs(delta) > 0.0001 else { return false }
+
+        track.clips[idx].duration = clampedDuration
+        for cIdx in track.clips.indices where cIdx != idx {
+            if track.clips[cIdx].startTime >= oldEnd - 0.001 {
+                track.clips[cIdx].startTime = max(0, track.clips[cIdx].startTime + delta)
+            }
+        }
+        track.clips.sort { $0.startTime < $1.startTime }
+        return true
+    }
+
+    /// Rolls the edit boundary between two adjacent clips without changing total timeline duration.
+    @discardableResult
+    public static func rollEdit(leftClipID: UUID, rightClipID: UUID, deltaSeconds: Double, in track: inout TimelineTrack) -> Bool {
+        guard let lIdx = track.clips.firstIndex(where: { $0.id == leftClipID }),
+              let rIdx = track.clips.firstIndex(where: { $0.id == rightClipID }) else { return false }
+        let left = track.clips[lIdx]
+        let right = track.clips[rIdx]
+        let minDelta = max(-(left.duration - 0.1), -right.trimIn)
+        let maxDelta = right.duration - 0.1
+        let d = max(minDelta, min(maxDelta, deltaSeconds))
+        guard abs(d) > 0.0001 else { return false }
+
+        track.clips[lIdx].duration += d
+        track.clips[rIdx].startTime += d
+        track.clips[rIdx].trimIn = max(0, track.clips[rIdx].trimIn + d)
+        track.clips[rIdx].duration -= d
+        return true
+    }
+
+    /// Slips a clip's internal source `trimIn` without moving its timeline position or duration.
+    @discardableResult
+    public static func slipClip(clipID: UUID, deltaSeconds: Double, in track: inout TimelineTrack) -> Bool {
+        guard let idx = track.clips.firstIndex(where: { $0.id == clipID }) else { return false }
+        let nextTrim = max(0, track.clips[idx].trimIn + deltaSeconds)
+        guard abs(nextTrim - track.clips[idx].trimIn) > 0.0001 else { return false }
+        track.clips[idx].trimIn = nextTrim
+        return true
+    }
+
+    /// Slides a clip between its neighbors while compensating neighbor durations/trimIn.
+    @discardableResult
+    public static func slideClip(clipID: UUID, deltaSeconds: Double, in track: inout TimelineTrack) -> Bool {
+        track.clips.sort { $0.startTime < $1.startTime }
+        guard let idx = track.clips.firstIndex(where: { $0.id == clipID }) else { return false }
+        var minDelta = -track.clips[idx].startTime
+        var maxDelta = Double.greatestFiniteMagnitude
+        if idx > 0 {
+            minDelta = max(minDelta, -(track.clips[idx - 1].duration - 0.1))
+        }
+        if idx + 1 < track.clips.count {
+            let next = track.clips[idx + 1]
+            minDelta = max(minDelta, -next.trimIn)
+            maxDelta = min(maxDelta, next.duration - 0.1)
+        }
+        let d = max(minDelta, min(maxDelta, deltaSeconds))
+        guard abs(d) > 0.0001 else { return false }
+
+        track.clips[idx].startTime += d
+        if idx > 0 {
+            track.clips[idx - 1].duration = max(0.1, track.clips[idx - 1].duration + d)
+        }
+        if idx + 1 < track.clips.count {
+            track.clips[idx + 1].startTime += d
+            track.clips[idx + 1].trimIn = max(0, track.clips[idx + 1].trimIn + d)
+            track.clips[idx + 1].duration = max(0.1, track.clips[idx + 1].duration - d)
+        }
+        return true
+    }
 }
 
 public enum MIDIMath {
@@ -577,5 +656,76 @@ public enum DesignHandoffGenerator {
         let g = Int((c.g * 255).rounded())
         let b = Int((c.b * 255).rounded())
         return String(format: "rgba(%d, %d, %d, %.2f)", r, g, b, c.a)
+    }
+}
+
+public enum DesignSystemEngine {
+    /// Applies a light/dark design theme across all token-bound layers in an `ImageDocument`.
+    public static func applyTheme(_ theme: DesignThemeMode, tokens: DesignTokenLibrary, to document: inout ImageDocument) {
+        let lookup = Dictionary(uniqueKeysWithValues: tokens.colors.map { ($0.id, $0.resolvedColor(for: theme)) })
+        for idx in document.layers.indices {
+            applyThemeRecursively(lookup: lookup, to: &document.layers[idx])
+        }
+    }
+
+    private static func applyThemeRecursively(lookup: [UUID: ColorRGBA], to layer: inout ImageLayer) {
+        if let tokenID = layer.designTokenID, let resolved = lookup[tokenID] {
+            if var shape = layer.shapeSpec {
+                shape.fillColor = resolved
+                layer.shapeSpec = shape
+            }
+            if var text = layer.textSpec {
+                text.color = resolved
+                layer.textSpec = text
+            }
+        }
+        for cIdx in layer.children.indices {
+            applyThemeRecursively(lookup: lookup, to: &layer.children[cIdx])
+        }
+    }
+
+    /// Propagates changes from a master `ComponentDefinition` to all linked instances while preserving instance overrides.
+    @discardableResult
+    public static func propagateMasterComponent(_ master: ComponentDefinition, to document: inout ImageDocument) -> Int {
+        var count = 0
+        for idx in document.layers.indices {
+            count += propagateRecursively(master: master, to: &document.layers[idx])
+        }
+        return count
+    }
+
+    private static func propagateRecursively(master: ComponentDefinition, to layer: inout ImageLayer) -> Int {
+        var count = 0
+        if layer.componentMasterID == master.id {
+            let tpl = master.templateLayer
+            layer.kind = tpl.kind
+            layer.shapeSpec = tpl.shapeSpec
+            layer.textSpec = tpl.textSpec
+            layer.colorAdjustments = tpl.colorAdjustments
+            layer.effects = tpl.effects
+            layer.blendMode = tpl.blendMode
+            layer.opacity = tpl.opacity
+            layer.liquifyWarps = tpl.liquifyWarps
+            layer.children = tpl.children
+
+            if let ov = layer.componentOverrides {
+                if let ovText = ov.text, var txt = layer.textSpec {
+                    txt.text = ovText
+                    layer.textSpec = txt
+                }
+                if let ovFill = ov.fillColor, var shape = layer.shapeSpec {
+                    shape.fillColor = ovFill
+                    layer.shapeSpec = shape
+                }
+                if let ovOpacity = ov.opacity {
+                    layer.opacity = max(0, min(1, ovOpacity))
+                }
+            }
+            count += 1
+        }
+        for cIdx in layer.children.indices {
+            count += propagateRecursively(master: master, to: &layer.children[cIdx])
+        }
+        return count
     }
 }

@@ -84,12 +84,99 @@ public enum PSDImporter {
         let bottom: Int
         let right: Int
         let channels: [(id: Int16, byteLength: Int)]
+        let blendMode: BlendMode
         let opacity: UInt8
         let isVisible: Bool
         let name: String
 
         var width: Int { max(0, right - left) }
         var height: Int { max(0, bottom - top) }
+    }
+
+    public struct PSDExportLayerInput: Sendable {
+        public let name: String
+        public let rgba: [UInt8]
+        public let opacity: Double
+        public let isVisible: Bool
+        public let blendMode: BlendMode
+
+        public init(
+            name: String,
+            rgba: [UInt8],
+            opacity: Double = 1.0,
+            isVisible: Bool = true,
+            blendMode: BlendMode = .normal
+        ) {
+            self.name = name
+            self.rgba = rgba
+            self.opacity = opacity
+            self.isVisible = isVisible
+            self.blendMode = blendMode
+        }
+    }
+
+    public static func psdBlendKey(for mode: BlendMode) -> String {
+        switch mode {
+        case .normal: return "norm"
+        case .multiply: return "mul "
+        case .screen: return "scrn"
+        case .overlay: return "over"
+        case .darken: return "dark"
+        case .lighten: return "lite"
+        case .colorDodge: return "div "
+        case .linearDodge: return "lddg"
+        case .colorBurn: return "idiv"
+        case .linearBurn: return "lbrn"
+        case .softLight: return "sLit"
+        case .hardLight: return "hLit"
+        case .vividLight: return "vLit"
+        case .linearLight: return "lLit"
+        case .pinLight: return "pLit"
+        case .hardMix: return "hMix"
+        case .difference: return "diff"
+        case .exclusion: return "smud"
+        case .subtract: return "fsub"
+        case .divide: return "fdiv"
+        case .hue: return "hue "
+        case .saturation: return "sat "
+        case .color: return "colr"
+        case .luminosity: return "lum "
+        case .dissolve: return "diss"
+        case .darkerColor: return "dkCl"
+        case .lighterColor: return "lgCl"
+        }
+    }
+
+    public static func blendMode(forPSDKey key: String) -> BlendMode {
+        switch key {
+        case "mul ": return .multiply
+        case "scrn": return .screen
+        case "over": return .overlay
+        case "dark": return .darken
+        case "lite": return .lighten
+        case "div ": return .colorDodge
+        case "lddg": return .linearDodge
+        case "idiv": return .colorBurn
+        case "lbrn": return .linearBurn
+        case "sLit": return .softLight
+        case "hLit": return .hardLight
+        case "vLit": return .vividLight
+        case "lLit": return .linearLight
+        case "pLit": return .pinLight
+        case "hMix": return .hardMix
+        case "diff": return .difference
+        case "smud": return .exclusion
+        case "fsub": return .subtract
+        case "fdiv": return .divide
+        case "hue ": return .hue
+        case "sat ": return .saturation
+        case "colr": return .color
+        case "lum ": return .luminosity
+        case "diss": return .dissolve
+        case "dkCl": return .darkerColor
+        case "lgCl": return .lighterColor
+        default: return .normal
+        }
     }
 
     public static func importPSD(from url: URL, into packageURL: URL) throws -> (document: ImageDocument, assets: [AssetEntry]) {
@@ -148,7 +235,9 @@ public enum PSDImporter {
                         chans.append((cid, cLen))
                     }
                     _ = try reader.readBytes(4) // 8BIM
-                    _ = try reader.readBytes(4) // blend mode key
+                    let blendKeyData = try reader.readBytes(4)
+                    let blendKey = String(data: blendKeyData, encoding: .ascii) ?? "norm"
+                    let layerBlend = blendMode(forPSDKey: blendKey)
                     let opacity = try reader.readUInt8()
                     _ = try reader.readUInt8() // clipping
                     let flags = try reader.readUInt8()
@@ -177,7 +266,7 @@ public enum PSDImporter {
                     }
                     reader.offset = extraEnd
                     let isVisible = (flags & 0x02) == 0
-                    metas.append(PSDLayerMeta(top: top, left: left, bottom: bottom, right: right, channels: chans, opacity: opacity, isVisible: isVisible, name: layerName))
+                    metas.append(PSDLayerMeta(top: top, left: left, bottom: bottom, right: right, channels: chans, blendMode: layerBlend, opacity: opacity, isVisible: isVisible, name: layerName))
                 }
 
                 // Channel image data follows in exact meta order
@@ -207,6 +296,7 @@ public enum PSDImporter {
                             layerH: lh,
                             docW: docWidth,
                             docH: docHeight,
+                            blendMode: meta.blendMode,
                             opacity: Double(meta.opacity) / 255.0,
                             isVisible: meta.isVisible,
                             store: store,
@@ -394,6 +484,7 @@ public enum PSDImporter {
         layerH: Int,
         docW: Int,
         docH: Int,
+        blendMode: BlendMode = .normal,
         opacity: Double,
         isVisible: Bool,
         store: ProjectPackageStore,
@@ -419,16 +510,54 @@ public enum PSDImporter {
             assetID: entry.id,
             transform: Transform3D(x: tx, y: ty),
             opacity: max(0, min(1, opacity)),
+            blendMode: blendMode,
             isVisible: isVisible
         )
         return (layer, entry)
     }
 
-    /// Writes a minimal standards-compliant uncompressed RGB PSD with named layers (useful for export/testing).
-    public static func writeUncompressedPSD(
+    /// Standard TIFF/Photoshop PackBits RLE scanline compressor (inverse of `unpackBits`).
+    public static func packBitsCompress(_ row: [UInt8]) -> [UInt8] {
+        guard !row.isEmpty else { return [] }
+        var out: [UInt8] = []
+        var i = 0
+        while i < row.count {
+            // Check for run of identical bytes (min 3, or 2 at end)
+            var runLen = 1
+            while i + runLen < row.count && runLen < 128 && row[i + runLen] == row[i] {
+                runLen += 1
+            }
+            if runLen >= 3 {
+                out.append(UInt8(bitPattern: Int8(1 - runLen)))
+                out.append(row[i])
+                i += runLen
+            } else {
+                let litStart = i
+                var litLen = 0
+                while i < row.count && litLen < 128 {
+                    var aheadRun = 1
+                    while i + aheadRun < row.count && aheadRun < 3 && row[i + aheadRun] == row[i] {
+                        aheadRun += 1
+                    }
+                    if aheadRun >= 3 { break }
+                    litLen += 1
+                    i += 1
+                }
+                if litLen > 0 {
+                    out.append(UInt8(litLen - 1))
+                    out.append(contentsOf: row[litStart..<(litStart + litLen)])
+                }
+            }
+        }
+        return out
+    }
+
+    /// Writes a standards-compliant multi-layer RGB `.psd` preserving blend modes, opacities, visibility, and PackBits RLE channels.
+    public static func exportPSD(
         width: Int,
         height: Int,
-        layers: [(name: String, rgba: [UInt8])],
+        layers: [PSDExportLayerInput],
+        mergedRGBA: [UInt8]? = nil,
         to url: URL
     ) throws {
         var out = Data()
@@ -442,9 +571,8 @@ public enum PSDImporter {
             out.append(UInt8((v >> 8) & 0xff))
             out.append(UInt8(v & 0xff))
         }
-        func appendInt32(_ v: Int32) { appendUInt32(UInt32(bitPattern: v)) }
 
-        // Header
+        // 1. Header
         out.append(contentsOf: "8BPS".utf8)
         appendUInt16(1)
         out.append(Data(repeating: 0, count: 6))
@@ -454,11 +582,44 @@ public enum PSDImporter {
         appendUInt16(8)
         appendUInt16(3) // RGB
 
-        // Color Mode Data (0) & Image Resources (0)
+        // 2 & 3. Color Mode Data (0) & Image Resources (0)
         appendUInt32(0)
         appendUInt32(0)
 
-        // Layer & Mask Information section
+        // Pre-compress all layer channels with PackBits RLE (compression = 1)
+        struct CompressedLayer {
+            let input: PSDExportLayerInput
+            let channels: [(id: Int16, payload: Data)]
+        }
+
+        var compressedLayers: [CompressedLayer] = []
+        compressedLayers.reserveCapacity(layers.count)
+        for layer in layers {
+            var chans: [(Int16, Data)] = []
+            for (cIdx, cid) in [Int16(0), Int16(1), Int16(2), Int16(-1)].enumerated() {
+                var rowLengthsData = Data(capacity: height * 2)
+                var bodyData = Data()
+                for y in 0..<height {
+                    var scanline = [UInt8](repeating: 0, count: width)
+                    for x in 0..<width {
+                        let p = y * width + x
+                        scanline[x] = (p * 4 + cIdx < layer.rgba.count) ? layer.rgba[p * 4 + cIdx] : (cIdx == 3 ? 255 : 0)
+                    }
+                    let packed = packBitsCompress(scanline)
+                    let len16 = UInt16(clamping: packed.count)
+                    rowLengthsData.append(UInt8((len16 >> 8) & 0xff))
+                    rowLengthsData.append(UInt8(len16 & 0xff))
+                    bodyData.append(contentsOf: packed)
+                }
+                var fullChan = Data()
+                fullChan.append(rowLengthsData)
+                fullChan.append(bodyData)
+                chans.append((cid, fullChan))
+            }
+            compressedLayers.append(CompressedLayer(input: layer, channels: chans))
+        }
+
+        // 4. Layer & Mask Information section
         var layerInfo = Data()
         func lAppend16(_ v: UInt16) { layerInfo.append(UInt8((v >> 8) & 0xff)); layerInfo.append(UInt8(v & 0xff)) }
         func lAppend32(_ v: UInt32) {
@@ -468,24 +629,23 @@ public enum PSDImporter {
             layerInfo.append(UInt8(v & 0xff))
         }
 
-        lAppend16(UInt16(layers.count))
-        let planeBytes = width * height
-        let channelRecordLen = UInt32(2 + planeBytes)
-        for layer in layers {
+        lAppend16(UInt16(compressedLayers.count))
+        for item in compressedLayers {
             lAppend32(0); lAppend32(0)
             lAppend32(UInt32(height)); lAppend32(UInt32(width))
             lAppend16(4)
-            for cid: Int16 in [0, 1, 2, -1] {
-                lAppend16(UInt16(bitPattern: cid))
-                lAppend32(channelRecordLen)
+            for ch in item.channels {
+                lAppend16(UInt16(bitPattern: ch.id))
+                lAppend32(UInt32(2 + ch.payload.count))
             }
-            layerInfo.append(contentsOf: "8BIMnorm".utf8)
-            layerInfo.append(255) // opacity
+            layerInfo.append(contentsOf: "8BIM".utf8)
+            layerInfo.append(contentsOf: psdBlendKey(for: item.input.blendMode).utf8)
+            layerInfo.append(UInt8(clamping: Int((item.input.opacity * 255.0).rounded())))
             layerInfo.append(0) // clipping
-            layerInfo.append(0) // flags (visible)
+            layerInfo.append(item.input.isVisible ? 0 : 0x02) // visibility flag bit 1 = hidden
             layerInfo.append(0) // filler
 
-            let nameBytes = Array(layer.name.utf8.prefix(250))
+            let nameBytes = Array(item.input.name.utf8.prefix(250))
             let paddedNameLen = 1 + nameBytes.count + ((4 - ((1 + nameBytes.count) % 4)) % 4)
             let extraLen = UInt32(4 + 4 + paddedNameLen)
             lAppend32(extraLen)
@@ -497,23 +657,45 @@ public enum PSDImporter {
             if pad > 0 { layerInfo.append(Data(repeating: 0, count: pad)) }
         }
 
-        for layer in layers {
-            for cIdx in [0, 1, 2, 3] {
-                lAppend16(0) // raw
-                for p in 0..<planeBytes {
-                    let byte = (p * 4 + cIdx < layer.rgba.count) ? layer.rgba[p * 4 + cIdx] : (cIdx == 3 ? 255 : 0)
-                    layerInfo.append(byte)
-                }
+        for item in compressedLayers {
+            for ch in item.channels {
+                lAppend16(1) // PackBits RLE
+                layerInfo.append(ch.payload)
             }
+        }
+
+        // Pad LayerInfo to 2-byte boundary if needed
+        if layerInfo.count % 2 != 0 {
+            layerInfo.append(0)
         }
 
         appendUInt32(UInt32(4 + layerInfo.count))
         appendUInt32(UInt32(layerInfo.count))
         out.append(layerInfo)
 
-        // Merged Image Data (raw transparent)
+        // 5. Merged Image Data (raw planar RGBA)
+        let planeBytes = width * height
         appendUInt16(0)
-        out.append(Data(repeating: 0, count: 4 * planeBytes))
+        if let merged = mergedRGBA, merged.count >= planeBytes * 4 {
+            for cIdx in 0..<4 {
+                for p in 0..<planeBytes {
+                    out.append(merged[p * 4 + cIdx])
+                }
+            }
+        } else {
+            out.append(Data(repeating: 0, count: 4 * planeBytes))
+        }
         try out.write(to: url, options: .atomic)
+    }
+
+    /// Writes a minimal standards-compliant uncompressed RGB PSD with named layers (useful for export/testing).
+    public static func writeUncompressedPSD(
+        width: Int,
+        height: Int,
+        layers: [(name: String, rgba: [UInt8])],
+        to url: URL
+    ) throws {
+        let inputs = layers.map { PSDExportLayerInput(name: $0.name, rgba: $0.rgba) }
+        try exportPSD(width: width, height: height, layers: inputs, mergedRGBA: nil, to: url)
     }
 }

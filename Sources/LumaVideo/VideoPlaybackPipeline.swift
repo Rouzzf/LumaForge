@@ -14,7 +14,7 @@ public final class VideoPlaybackPipeline: @unchecked Sendable {
 
     public init(compositor: TimelineCompositor = TimelineCompositor()) {
         self.compositor = compositor
-        self.frameCache.countLimit = 180
+        self.frameCache.countLimit = 240
     }
 
     public func invalidateCache() {
@@ -50,24 +50,27 @@ public final class VideoPlaybackPipeline: @unchecked Sendable {
         return rendered
     }
 
-    /// Asynchronously pre-renders upcoming frames ahead of the playhead so playback stays smooth.
+    /// Asynchronously pre-renders upcoming frames ahead of the playhead (supports forward & reverse J/K/L shuttle).
     public func prefetchAhead(
         document: VideoDocument,
         project: LumaProject?,
         packageURL: URL?,
         from startTime: Double,
         frameCount: Int = 12,
+        rate: Double = 1.0,
         useProxyMedia: Bool = false
     ) {
         prefetchTask?.cancel()
         let fps = max(12.0, min(60.0, document.fps))
         let docDuration = document.durationSeconds
+        let stepSign = rate < 0 ? -1.0 : 1.0
+        let strideScale = max(1.0, min(4.0, abs(rate)))
         prefetchTask = Task.detached(priority: .utility) { [weak self] in
             guard let self else { return }
             for offset in 1...max(1, frameCount) {
                 if Task.isCancelled { return }
-                let t = startTime + Double(offset) / fps
-                if t > docDuration { return }
+                let t = startTime + stepSign * strideScale * Double(offset) / fps
+                if t < 0 || t > docDuration { return }
                 _ = self.frame(document: document, project: project, packageURL: packageURL, at: t, useProxyMedia: useProxyMedia)
             }
         }

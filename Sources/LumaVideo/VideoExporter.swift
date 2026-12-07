@@ -16,6 +16,7 @@ public enum VideoExportCodec: String, CaseIterable, Sendable, Identifiable {
     case animatedGIF
     case pngSequence
     case fcpxml
+    case edl
 
     public var id: String { rawValue }
 
@@ -26,6 +27,7 @@ public enum VideoExportCodec: String, CaseIterable, Sendable, Identifiable {
         case .animatedGIF: return "gif"
         case .pngSequence: return "frames"
         case .fcpxml: return "fcpxml"
+        case .edl: return "edl"
         }
     }
 
@@ -78,6 +80,11 @@ public final class VideoExporter: @unchecked Sendable {
         try Task.checkCancellation()
         if codec == .fcpxml {
             try FCPXMLExporter.export(document: document, to: destinationURL)
+            progress?(1.0)
+            return
+        }
+        if codec == .edl {
+            try EDLExporter.export(document: document, to: destinationURL)
             progress?(1.0)
             return
         }
