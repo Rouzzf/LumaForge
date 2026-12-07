@@ -28,9 +28,9 @@ struct VideoStudioView: View {
 
                 // Bottom: Multi-Track Nonlinear Timeline
                 videoTimelinePanel
-                    .frame(minHeight: 230)
+                    .frame(minHeight: 220)
             }
-            .frame(minWidth: 560)
+            .frame(minWidth: 480)
 
             // Right: Clip & Subtitle Inspector
             ScrollView {
@@ -42,120 +42,101 @@ struct VideoStudioView: View {
                 }
                 .padding(12)
             }
-            .frame(minWidth: 280, idealWidth: 315, maxWidth: 365)
+            .frame(minWidth: 260, idealWidth: 295, maxWidth: 350)
         }
     }
 
     private var videoTransportBar: some View {
-        HStack(spacing: 8) {
-            Button { vm.shuttleVideo(stepSeconds: -1.0) } label: { Image(systemName: "backward.fill") }
-                .controlSize(.small)
-                .help("J (-1s)")
-
-            Button {
+        HStack(spacing: 6) {
+            StudioIconButton(systemImage: "backward.fill", size: 24, helpText: "J (-1s)") {
+                vm.shuttleVideo(stepSeconds: -1.0)
+            }
+            StudioIconButton(systemImage: "backward.frame.fill", size: 24, helpText: "-1 Frame") {
                 vm.scrubVideo(to: vm.videoPlayhead - (1.0 / 30.0))
-            } label: {
-                Image(systemName: "backward.frame.fill")
             }
-            .controlSize(.small)
-
-            Button {
+            StudioIconButton(
+                systemImage: vm.isVideoPlaying ? "pause.fill" : "play.fill",
+                size: 26,
+                isActive: vm.isVideoPlaying,
+                helpText: vm.keymap.shortcutHint(for: "playPause")
+            ) {
                 vm.toggleVideoPlayback()
-            } label: {
-                Image(systemName: vm.isVideoPlaying ? "pause.fill" : "play.fill")
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
-
-            Button {
+            StudioIconButton(systemImage: "forward.frame.fill", size: 24, helpText: "+1 Frame") {
                 vm.scrubVideo(to: vm.videoPlayhead + (1.0 / 30.0))
-            } label: {
-                Image(systemName: "forward.frame.fill")
             }
-            .controlSize(.small)
-
-            Button { vm.shuttleVideo(stepSeconds: 1.0) } label: { Image(systemName: "forward.fill") }
-                .controlSize(.small)
-                .help("L (+1s)")
+            StudioIconButton(systemImage: "forward.fill", size: 24, helpText: "L (+1s)") {
+                vm.shuttleVideo(stepSeconds: 1.0)
+            }
 
             if let doc = vm.activeVideoDocument {
                 Text(String(format: "%.2fs / %.2fs", vm.videoPlayhead, doc.durationSeconds))
-                    .font(.system(size: 12, design: .monospaced))
+                    .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
 
-            Spacer()
+            Spacer(minLength: 8)
 
-            Button { vm.jumpToMarker(next: false) } label: { Image(systemName: "chevron.left.circle") }
-                .controlSize(.small)
-                .help("Previous Marker")
-            Button { vm.addMarkerAtPlayhead() } label: {
-                Label("M", systemImage: "bookmark.fill")
-                    .font(.system(size: 11))
+            StudioIconButton(systemImage: "chevron.left", size: 24, helpText: "Previous Marker") {
+                vm.jumpToMarker(next: false)
             }
-            .controlSize(.small)
-            Button { vm.jumpToMarker(next: true) } label: { Image(systemName: "chevron.right.circle") }
-                .controlSize(.small)
-                .help("Next Marker")
+            StudioIconButton(systemImage: "bookmark.fill", size: 24, helpText: "\(vm.l10n.t("video.addMarker")) (M)") {
+                vm.addMarkerAtPlayhead()
+            }
+            StudioIconButton(systemImage: "chevron.right", size: 24, helpText: "Next Marker") {
+                vm.jumpToMarker(next: true)
+            }
 
-            Button {
+            Divider().frame(height: 14)
+
+            StudioIconButton(
+                systemImage: "scissors",
+                size: 24,
+                helpText: "\(vm.l10n.t("action.splitClip")) (\(vm.keymap.shortcutHint(for: "split")))"
+            ) {
                 vm.splitSelectedVideoClipAtPlayhead()
-            } label: {
-                Label("Split (\(vm.keymap.shortcutHint(for: "split")))", systemImage: "scissors")
-                    .font(.system(size: 11))
             }
-            .controlSize(.small)
-
-            Button {
+            StudioIconButton(
+                systemImage: "camera.viewfinder",
+                size: 24,
+                helpText: vm.l10n.t("action.captureFrameToImage")
+            ) {
                 vm.captureVideoFrameToImageStudio()
-            } label: {
-                Label(vm.l10n.t("action.captureFrameToImage"), systemImage: "camera.viewfinder")
-                    .font(.system(size: 11))
             }
-            .controlSize(.small)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
+        .padding(.horizontal, 10)
+        .frame(height: 34)
         .background(.bar)
     }
 
     private var videoTimelinePanel: some View {
         VStack(spacing: 0) {
-            // Timeline Action Strip
-            HStack(spacing: 8) {
-                Button { vm.importVideoOrAudioToTimelinePanel() } label: {
-                    Label(vm.l10n.t("video.importMedia"), systemImage: "plus.rectangle.on.folder")
-                        .font(.system(size: 11))
-                }
-                .controlSize(.small)
-
-                Button { vm.sendActiveImageToVideoTimeline() } label: {
-                    Label(vm.l10n.t("action.insertImageComp"), systemImage: "photo.badge.plus")
-                        .font(.system(size: 11))
-                }
-                .controlSize(.small)
-
-                Button { vm.sendActiveAudioToVideoTimeline() } label: {
-                    Label(vm.l10n.t("action.insertAudioDoc"), systemImage: "music.note.list")
-                        .font(.system(size: 11))
-                }
-                .controlSize(.small)
-
-                Button { vm.importSubtitleFilePanel() } label: {
-                    Label("SRT/VTT", systemImage: "captions.bubble")
-                        .font(.system(size: 11))
-                }
-                .controlSize(.small)
-
+            // Compact Timeline Action Strip
+            HStack(spacing: 6) {
                 Menu {
+                    Button(vm.l10n.t("video.importMedia")) { vm.importVideoOrAudioToTimelinePanel() }
+                    Button(vm.l10n.t("action.insertImageComp")) { vm.sendActiveImageToVideoTimeline() }
+                    Button(vm.l10n.t("action.insertAudioDoc")) { vm.sendActiveAudioToVideoTimeline() }
+                    Button(vm.l10n.t("video.importSRT")) { vm.importSubtitleFilePanel() }
+                    Divider()
                     Button("+ Video Track") { vm.addVideoTrack(kind: .video) }
                     Button("+ Audio Track") { vm.addVideoTrack(kind: .audio) }
                     Button("+ Adjustment Track") { vm.addVideoTrack(kind: .adjustment) }
                 } label: {
-                    Label("+ Track", systemImage: "rectangle.stack.badge.plus")
-                        .font(.system(size: 11))
+                    HStack(spacing: 4) {
+                        Image(systemName: "plus")
+                        Text(vm.l10n.t("common.add"))
+                            .font(.system(size: 11, weight: .medium))
+                            .lineLimit(1)
+                    }
+                    .fixedSize()
+                    .padding(.horizontal, 8)
+                    .frame(height: 24)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.07)))
                 }
-                .controlSize(.small)
+                .menuStyle(.borderlessButton)
+                .fixedSize()
 
                 Menu {
                     Button(vm.l10n.t("ai.autoColor")) { vm.runAIAutoColor() }
@@ -163,27 +144,37 @@ struct VideoStudioView: View {
                     Button(vm.l10n.t("ai.detectBeats")) { vm.runAIDetectBeats() }
                     Button(vm.l10n.t("ai.autoCaptions")) { vm.runAIAutoCaptions() }
                 } label: {
-                    Label(vm.l10n.t("ai.magicBar"), systemImage: "sparkles")
-                        .font(.system(size: 11))
+                    HStack(spacing: 4) {
+                        Image(systemName: "sparkles")
+                        Text("AI")
+                            .font(.system(size: 11, weight: .semibold))
+                            .lineLimit(1)
+                    }
+                    .fixedSize()
+                    .padding(.horizontal, 8)
+                    .frame(height: 24)
+                    .background(Capsule().fill(Color.purple.opacity(0.18)))
                 }
-                .controlSize(.small)
+                .menuStyle(.borderlessButton)
+                .fixedSize()
 
-                Spacer()
+                Spacer(minLength: 8)
 
-                Toggle(isOn: $vm.isSnappingEnabled) {
-                    Label(vm.l10n.t("video.snap"), systemImage: "magnet")
-                        .font(.system(size: 10))
+                StudioIconButton(
+                    systemImage: "magnet",
+                    size: 24,
+                    isActive: vm.isSnappingEnabled,
+                    helpText: "\(vm.l10n.t("video.snap")) (N)"
+                ) {
+                    vm.isSnappingEnabled.toggle()
                 }
-                .toggleStyle(.button)
-                .controlSize(.small)
-                .help("\(vm.l10n.t("video.snap")) (N)")
 
                 Slider(value: $vm.timelineZoom, in: 30...160)
-                    .frame(width: 100)
+                    .frame(width: 82)
                     .controlSize(.small)
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+            .frame(height: 34)
             .background(.bar)
 
             Divider()

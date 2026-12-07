@@ -13,23 +13,25 @@ struct ImageStudioView: View {
                 Divider()
                 layersPanel
             }
-            .frame(minWidth: 235, idealWidth: 265, maxWidth: 330)
+            .frame(minWidth: 200, idealWidth: 235, maxWidth: 290)
 
             // Center: Metal GPU Canvas + Snap Guides + Draggable Before/After Wipe + Bottom Zoom Bar
             VStack(spacing: 0) {
                 if vm.persona.showsQuickMagicBar {
-                    HStack(spacing: 8) {
-                        Label(vm.l10n.t("ai.magicBar"), systemImage: "sparkles")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(.purple)
-                        Button(vm.l10n.t("ai.autoColor")) { vm.runAIAutoColor() }.controlSize(.small)
-                        Button(vm.l10n.t("action.visionCutout")) { vm.applyVisionCutoutToSelectedLayer() }.controlSize(.small)
-                        Button(vm.l10n.t("ai.smartReframe")) { vm.runAISmartReframe() }.controlSize(.small)
-                        Button(vm.l10n.t("action.addTextLayer")) { vm.addTextLayer() }.controlSize(.small)
-                        Spacer()
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            Label(vm.l10n.t("ai.magicBar"), systemImage: "sparkles")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(.purple)
+                                .fixedSize()
+                            StudioPillButton(title: vm.l10n.t("ai.autoColor"), systemImage: "wand.and.rays", height: 24) { vm.runAIAutoColor() }
+                            StudioPillButton(title: vm.l10n.t("action.visionCutout"), systemImage: "person.crop.rectangle", height: 24) { vm.applyVisionCutoutToSelectedLayer() }
+                            StudioPillButton(title: vm.l10n.t("ai.smartReframe"), systemImage: "aspectratio", height: 24) { vm.runAISmartReframe() }
+                            StudioPillButton(title: vm.l10n.t("action.addTextLayer"), systemImage: "textformat", height: 24) { vm.addTextLayer() }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
                     .background(Color.purple.opacity(0.08))
                     Divider()
                 }
@@ -129,7 +131,7 @@ struct ImageStudioView: View {
                 Divider()
                 bottomCanvasBar
             }
-            .frame(minWidth: 420)
+            .frame(minWidth: 340)
 
             // Right: Progressive Disclosure Inspector
             ScrollView {
@@ -144,62 +146,40 @@ struct ImageStudioView: View {
                 }
                 .padding(12)
             }
-            .frame(minWidth: 280, idealWidth: 315, maxWidth: 375)
+            .frame(minWidth: 260, idealWidth: 290, maxWidth: 350)
         }
     }
 
     private var toolStrip: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                toolButton(icon: "cursorarrow", tool: .select, help: "V") { vm.activeImageTool = .select }
-                toolButton(icon: "textformat", tool: .text, help: vm.l10n.t("action.addTextLayer")) { vm.addTextLayer() }
-                toolButton(icon: "square.on.circle", tool: .shape, help: vm.l10n.t("action.addShapeLayer")) { vm.addShapeLayer() }
-                toolButton(icon: "cube.transparent", tool: .model3D, help: vm.l10n.t("action.add3DLayer")) { vm.add3DLayer() }
-                toolButton(icon: "slider.horizontal.3", tool: .maskBrush, help: vm.l10n.t("action.addAdjustmentLayer")) { vm.addAdjustmentLayer() }
-            }
-
-            HStack(spacing: 6) {
-                Button { vm.importImageOrRAWPanel() } label: {
-                    Label(vm.l10n.t("common.import"), systemImage: "photo.badge.plus")
-                        .font(.system(size: 11))
-                }
-                .controlSize(.small)
-
-                Button { vm.import3DModelPanel() } label: {
-                    Label("3D", systemImage: "cube")
-                        .font(.system(size: 11))
-                }
-                .controlSize(.small)
-
-                Button { vm.applyVisionCutoutToSelectedLayer() } label: {
-                    Label("Cutout", systemImage: "person.crop.rectangle")
-                        .font(.system(size: 11))
-                }
-                .controlSize(.small)
-                .help(vm.l10n.t("action.visionCutout"))
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
+                StudioIconButton(systemImage: "cursorarrow", size: 28, isActive: vm.activeImageTool == .select, helpText: "V") { vm.activeImageTool = .select }
+                StudioIconButton(systemImage: "textformat", size: 28, isActive: vm.activeImageTool == .text, helpText: vm.l10n.t("action.addTextLayer")) { vm.addTextLayer() }
+                StudioIconButton(systemImage: "square.on.circle", size: 28, isActive: vm.activeImageTool == .shape, helpText: vm.l10n.t("action.addShapeLayer")) { vm.addShapeLayer() }
+                StudioIconButton(systemImage: "cube.transparent", size: 28, isActive: vm.activeImageTool == .model3D, helpText: vm.l10n.t("action.add3DLayer")) { vm.add3DLayer() }
+                StudioIconButton(systemImage: "slider.horizontal.3", size: 28, isActive: vm.activeImageTool == .maskBrush, helpText: vm.l10n.t("action.addAdjustmentLayer")) { vm.addAdjustmentLayer() }
+                StudioIconButton(systemImage: "photo.badge.plus", size: 28, helpText: vm.l10n.t("action.importImage")) { vm.importImageOrRAWPanel() }
+                StudioIconButton(systemImage: "cube", size: 28, helpText: vm.l10n.t("action.import3D")) { vm.import3DModelPanel() }
+                StudioIconButton(systemImage: "person.crop.rectangle", size: 28, helpText: vm.l10n.t("action.visionCutout")) { vm.applyVisionCutoutToSelectedLayer() }
             }
 
             Button {
                 vm.sendActiveImageToVideoTimeline()
             } label: {
-                Label(vm.l10n.t("action.sendImageToVideo"), systemImage: "film.stack")
-                    .font(.system(size: 11, weight: .medium))
-                    .frame(maxWidth: .infinity)
+                HStack(spacing: 5) {
+                    Image(systemName: "film.stack")
+                        .font(.system(size: 11))
+                    Text(vm.l10n.t("action.sendImageToVideo"))
+                        .font(.system(size: 11, weight: .medium))
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 26)
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.07)))
             }
-            .controlSize(.small)
+            .buttonStyle(.plain)
         }
         .padding(10)
-    }
-
-    private func toolButton(icon: String, tool: ImageTool, help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 13))
-                .frame(width: 30, height: 28)
-                .background(RoundedRectangle(cornerRadius: 6).fill(vm.activeImageTool == tool ? Color.accentColor.opacity(0.25) : Color.primary.opacity(0.06)))
-        }
-        .buttonStyle(.plain)
-        .help(help)
     }
 
     private var layersPanel: some View {
@@ -294,36 +274,52 @@ struct ImageStudioView: View {
     }
 
     private var bottomCanvasBar: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             if let doc = vm.activeImageDocument {
-                Text("\(doc.width) × \(doc.height) · \(doc.colorSpace.rawValue)")
-                    .font(.system(size: 11, design: .monospaced))
+                Text("\(doc.width)×\(doc.height)")
+                    .font(.system(size: 10.5, design: .monospaced))
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
             Spacer()
-            Toggle(vm.l10n.t("canvas.checkerboard"), isOn: $vm.showCheckerboard)
-                .toggleStyle(.checkbox)
-                .controlSize(.small)
-            Toggle(vm.l10n.t("view.beforeAfter"), isOn: $vm.showBeforeAfter)
-                .toggleStyle(.checkbox)
-                .controlSize(.small)
-            Toggle("Grid", isOn: $vm.showCanvasGrid)
-                .toggleStyle(.checkbox)
-                .controlSize(.small)
+            StudioIconButton(
+                systemImage: "checkerboard.rectangle",
+                size: 24,
+                isActive: vm.showCheckerboard,
+                helpText: vm.l10n.t("canvas.checkerboard")
+            ) { vm.showCheckerboard.toggle() }
+
+            StudioIconButton(
+                systemImage: "rectangle.split.2x1",
+                size: 24,
+                isActive: vm.showBeforeAfter,
+                helpText: "\(vm.l10n.t("view.beforeAfter")) (\\)"
+            ) { vm.showBeforeAfter.toggle() }
+
+            StudioIconButton(
+                systemImage: "grid",
+                size: 24,
+                isActive: vm.showCanvasGrid,
+                helpText: "Grid"
+            ) { vm.showCanvasGrid.toggle() }
+
             Slider(value: $vm.canvasZoom, in: 0.25...4.0)
-                .frame(width: 100)
+                .frame(width: 76)
                 .controlSize(.small)
             Text("\(Int(vm.canvasZoom * 100))%")
-                .font(.system(size: 11, design: .monospaced))
-                .frame(width: 42)
-            Button(vm.l10n.t("common.fit")) {
+                .font(.system(size: 10.5, design: .monospaced))
+                .frame(width: 36)
+            StudioIconButton(
+                systemImage: "arrow.up.left.and.arrow.down.right",
+                size: 24,
+                helpText: vm.l10n.t("common.fit")
+            ) {
                 vm.canvasZoom = 1.0
                 vm.canvasPan = .zero
             }
-            .controlSize(.small)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
+        .padding(.horizontal, 10)
+        .frame(height: 32)
         .background(.bar)
     }
 

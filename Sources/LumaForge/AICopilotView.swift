@@ -15,27 +15,22 @@ struct AICopilotView: View {
                     .foregroundStyle(LinearGradient(colors: [.cyan, .purple], startPoint: .topLeading, endPoint: .bottomTrailing))
                 Text(vm.l10n.t("ai.copilot"))
                     .font(.system(size: 13, weight: .bold))
+                    .lineLimit(1)
                 Spacer()
-                Button {
+                StudioIconButton(systemImage: "slider.horizontal.3", size: 24, helpText: vm.l10n.t("ai.settings")) {
                     showSettings.toggle()
-                } label: {
-                    Image(systemName: "slider.horizontal.3")
                 }
-                .buttonStyle(.plain)
                 .popover(isPresented: $showSettings) {
                     aiSettingsPopover
                 }
 
-                Button {
+                StudioIconButton(systemImage: "xmark", size: 24, helpText: vm.l10n.t("common.cancel")) {
                     vm.showAICopilot = false
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.plain)
             }
-            .padding(12)
-            .background(.bar)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(.bar.opacity(0.6))
 
             Divider()
 
@@ -134,16 +129,23 @@ struct AICopilotView: View {
             }
             .padding(10)
         }
-        .frame(width: 340)
-        .background(.ultraThickMaterial)
+        .frame(width: 320)
+        .background(.regularMaterial)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(Color.primary.opacity(0.14), lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.32), radius: 18, x: -4, y: 6)
     }
 
     private func magicPill(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 4) {
                 Image(systemName: icon).font(.system(size: 10))
-                Text(title).font(.system(size: 11, weight: .medium))
+                Text(title).font(.system(size: 11, weight: .medium)).lineLimit(1)
             }
+            .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
             .background(Capsule().fill(Color.purple.opacity(0.16)))

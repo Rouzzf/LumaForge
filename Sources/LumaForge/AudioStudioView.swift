@@ -70,47 +70,41 @@ struct AudioStudioView: View {
     }
 
     private var audioToolbar: some View {
-        HStack(spacing: 10) {
-            Button {
-                vm.toggleAudioPlayback()
-            } label: {
-                Label(
-                    vm.audioEngine.isPlaying ? vm.l10n.t("common.pause") : vm.l10n.t("common.play"),
-                    systemImage: vm.audioEngine.isPlaying ? "pause.fill" : "play.fill"
-                )
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
+        HStack(spacing: 8) {
+            StudioIconButton(
+                systemImage: vm.audioEngine.isPlaying ? "pause.fill" : "play.fill",
+                size: 26,
+                isActive: vm.audioEngine.isPlaying,
+                helpText: vm.audioEngine.isPlaying ? vm.l10n.t("common.pause") : vm.l10n.t("common.play")
+            ) { vm.toggleAudioPlayback() }
 
-            Button {
+            StudioIconButton(systemImage: "stop.fill", size: 26, helpText: vm.l10n.t("common.stop")) {
                 vm.audioEngine.stopPlayback()
                 vm.audioPlayhead = 0
-            } label: {
-                Image(systemName: "stop.fill")
             }
-            .controlSize(.small)
 
-            Button {
-                vm.toggleAudioRecording()
-            } label: {
-                Label(vm.l10n.t("common.record"), systemImage: vm.audioEngine.isRecording ? "stop.circle.fill" : "record.circle")
-                    .foregroundStyle(vm.audioEngine.isRecording ? .red : .primary)
-            }
-            .controlSize(.small)
+            StudioIconButton(
+                systemImage: vm.audioEngine.isRecording ? "stop.circle.fill" : "record.circle",
+                size: 26,
+                isActive: vm.audioEngine.isRecording,
+                activeColor: .red,
+                helpText: "\(vm.l10n.t("common.record")) (R)"
+            ) { vm.toggleAudioRecording() }
 
-            // Live VU Meter
-            HStack(spacing: 3) {
+            // Compact Live VU Meter
+            HStack(spacing: 2) {
                 VUMeterBar(level: vm.audioEngine.meterLevelLeft)
                 VUMeterBar(level: vm.audioEngine.meterLevelRight)
             }
-            .frame(width: 90, height: 14)
+            .frame(width: 64, height: 12)
 
             if let doc = vm.activeAudioDocument {
                 Text(String(format: "%.2fs", vm.audioPlayhead))
-                    .font(.system(size: 12, design: .monospaced))
+                    .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
 
-                Stepper("\(vm.l10n.t("common.bpm")): \(Int(doc.bpm))", value: Binding(
+                Stepper("\(Int(doc.bpm)) BPM", value: Binding(
                     get: { doc.bpm },
                     set: { newBPM in
                         vm.mutateProject(actionKey: "common.bpm") { proj in
@@ -119,29 +113,46 @@ struct AudioStudioView: View {
                         }
                     }
                 ), in: 40...220, step: 2)
-                .font(.system(size: 11))
+                .font(.system(size: 10.5, design: .monospaced))
+                .fixedSize()
             }
 
-            Spacer()
+            Spacer(minLength: 8)
 
             Picker("", selection: $vm.audioViewMode) {
-                Text(vm.l10n.t("audio.view.waveform")).tag(0)
-                Text(vm.l10n.t("audio.view.spectrogram")).tag(1)
+                Image(systemName: "waveform").tag(0)
+                Image(systemName: "chart.bar.xaxis").tag(1)
             }
             .pickerStyle(.segmented)
-            .frame(width: 180)
+            .frame(width: 68)
+            .help("\(vm.l10n.t("audio.view.waveform")) / \(vm.l10n.t("audio.view.spectrogram"))")
 
             Menu {
-                ForEach(SignalWaveformKind.allCases) { kind in
-                    Button("\(kind.rawValue.capitalized) (440 Hz)") {
-                        vm.generateTestToneClip(kind: kind, frequencyHz: 440)
+                Button(vm.l10n.t("action.addAudioTrack")) { vm.addAudioTrack() }
+                Button(vm.l10n.t("action.addMIDITrack")) { vm.addMIDITrack() }
+                Divider()
+                Menu(vm.l10n.t("action.generateTone")) {
+                    ForEach(SignalWaveformKind.allCases) { kind in
+                        Button("\(kind.rawValue.capitalized) (440 Hz)") {
+                            vm.generateTestToneClip(kind: kind, frequencyHz: 440)
+                        }
                     }
                 }
+                Button("Import .mid") { vm.importMIDIPanel() }
             } label: {
-                Label(vm.l10n.t("action.generateTone"), systemImage: "tuningfork")
-                    .font(.system(size: 11))
+                HStack(spacing: 4) {
+                    Image(systemName: "plus")
+                    Text(vm.l10n.t("common.tracks"))
+                        .font(.system(size: 11, weight: .medium))
+                        .lineLimit(1)
+                }
+                .fixedSize()
+                .padding(.horizontal, 8)
+                .frame(height: 26)
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.07)))
             }
-            .controlSize(.small)
+            .menuStyle(.borderlessButton)
+            .fixedSize()
 
             Menu {
                 Button(vm.l10n.t("ai.removeSilence")) { vm.runAIRemoveSilence() }
@@ -152,30 +163,31 @@ struct AudioStudioView: View {
                         vm.runAIComposeMusic(mood: mood)
                     }
                 }
-                Divider()
-                Button("Import .mid") { vm.importMIDIPanel() }
             } label: {
-                Label(vm.l10n.t("ai.magicBar"), systemImage: "sparkles")
-                    .font(.system(size: 11))
+                HStack(spacing: 4) {
+                    Image(systemName: "sparkles")
+                    Text("AI")
+                        .font(.system(size: 11, weight: .semibold))
+                        .lineLimit(1)
+                }
+                .fixedSize()
+                .padding(.horizontal, 8)
+                .frame(height: 26)
+                .background(Capsule().fill(Color.purple.opacity(0.18)))
             }
-            .controlSize(.small)
+            .menuStyle(.borderlessButton)
+            .fixedSize()
 
-            Button(vm.l10n.t("action.addAudioTrack")) { vm.addAudioTrack() }
-                .controlSize(.small)
-
-            Button(vm.l10n.t("action.addMIDITrack")) { vm.addMIDITrack() }
-                .controlSize(.small)
-
-            Button {
+            StudioIconButton(
+                systemImage: "film.stack",
+                size: 26,
+                helpText: vm.l10n.t("action.sendAudioToVideo")
+            ) {
                 vm.sendActiveAudioToVideoTimeline()
-            } label: {
-                Label(vm.l10n.t("action.sendAudioToVideo"), systemImage: "film.stack")
-                    .font(.system(size: 11))
             }
-            .controlSize(.small)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 10)
+        .frame(height: 38)
         .background(.bar)
     }
 

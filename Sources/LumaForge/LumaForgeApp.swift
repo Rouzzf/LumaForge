@@ -31,9 +31,10 @@ struct LumaForgeMainApp: App {
     var body: some Scene {
         WindowGroup("LumaForge") {
             StudioRootView(vm: vm)
-                .frame(minWidth: 1180, minHeight: 740)
+                .frame(minWidth: 980, minHeight: 640)
                 .preferredColorScheme(colorSchemePreference)
         }
+        .defaultSize(width: 1280, height: 800)
         .windowStyle(.titleBar)
         .commands {
             CommandGroup(replacing: .newItem) {
@@ -118,7 +119,7 @@ struct StudioRootView: View {
             TopStudioBar(vm: vm)
             Divider()
 
-            HStack(spacing: 0) {
+            ZStack(alignment: .trailing) {
                 VStack(spacing: 0) {
                     ZStack {
                         switch vm.project.activeMode {
@@ -139,10 +140,13 @@ struct StudioRootView: View {
                 }
 
                 if vm.showAICopilot {
-                    Divider()
                     AICopilotView(vm: vm)
+                        .padding(10)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                        .zIndex(20)
                 }
             }
+            .animation(.easeOut(duration: 0.18), value: vm.showAICopilot)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             if !vm.statusMessage.isEmpty {

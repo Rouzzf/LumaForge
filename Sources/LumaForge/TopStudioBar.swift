@@ -5,208 +5,236 @@ import SwiftUI
 struct TopStudioBar: View {
     @Bindable var vm: StudioViewModel
 
+    private var shortAspectBadge: String {
+        switch vm.project.activeMode {
+        case .image:
+            guard let img = vm.activeImageDocument else { return "16:9" }
+            return ratioLabel(width: img.width, height: img.height)
+        case .video:
+            guard let vid = vm.activeVideoDocument else { return "16:9" }
+            return ratioLabel(width: vid.width, height: vid.height)
+        case .audio:
+            let khz = Int((vm.activeAudioDocument?.sampleRate ?? 48000) / 1000)
+            return "\(khz)kHz"
+        }
+    }
+
+    private func ratioLabel(width: Int, height: Int) -> String {
+        if width == 3840 && height == 2160 { return "4K 16:9" }
+        if width == 1920 && height == 1080 { return "16:9" }
+        if width == 1080 && height == 1920 { return "9:16" }
+        if width == 1242 && height == 1660 { return "3:4" }
+        if width == 1080 && height == 1080 { return "1:1" }
+        if width == 2560 && height == 1080 { return "21:9" }
+        if width == 2480 && height == 3508 { return "A4" }
+        return "\(width)×\(height)"
+    }
+
     var body: some View {
-        HStack(spacing: 10) {
-            // Brand + Quick Templates Trigger
-            Button {
-                vm.showTemplateSheet = true
-            } label: {
-                HStack(spacing: 7) {
-                    Image(systemName: "sparkles.rectangle.stack.fill")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(
-                            LinearGradient(colors: [.cyan, .blue, .purple], startPoint: .topLeading, endPoint: .bottomTrailing)
-                        )
-                    Text("LumaForge")
-                        .font(.system(size: 14, weight: .bold))
-                    Text("· \(vm.project.name)")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            }
-            .buttonStyle(.plain)
-            .help(vm.l10n.t("action.openTemplates"))
-
-            // Persona Switcher Pill
-            Menu {
-                ForEach(WorkspacePersona.allCases) { p in
-                    Button {
-                        vm.applyPersona(p)
-                    } label: {
-                        Label(vm.l10n.t(p.titleKey), systemImage: p.iconName)
+        HStack(spacing: 8) {
+            // LEFT ZONE: Brand + Persona + Undo/Redo
+            HStack(spacing: 6) {
+                Button {
+                    vm.showTemplateSheet = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "sparkles.rectangle.stack.fill")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(
+                                LinearGradient(colors: [.cyan, .blue, .purple], startPoint: .topLeading, endPoint: .bottomTrailing)
+                            )
+                        Text("LumaForge")
+                            .font(.system(size: 13.5, weight: .bold))
+                            .lineLimit(1)
                     }
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 6)
+                    .frame(height: 28)
                 }
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: vm.persona.iconName)
-                        .font(.system(size: 11))
-                    Text(vm.l10n.t(vm.persona.titleKey))
-                        .font(.system(size: 11, weight: .semibold))
+                .buttonStyle(.plain)
+                .help("\(vm.project.name) · \(vm.l10n.t("action.openTemplates")) (⇧⌘N)")
+
+                Menu {
+                    ForEach(WorkspacePersona.allCases) { p in
+                        Button {
+                            vm.applyPersona(p)
+                        } label: {
+                            Label(vm.l10n.t(p.titleKey), systemImage: p.iconName)
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: vm.persona.iconName)
+                            .font(.system(size: 11))
+                        Text(vm.l10n.t(vm.persona.titleKey))
+                            .font(.system(size: 11, weight: .semibold))
+                            .lineLimit(1)
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 8)
+                    .frame(height: 26)
+                    .background(Capsule().fill(Color.primary.opacity(0.07)))
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(Capsule().fill(Color.primary.opacity(0.08)))
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help(vm.l10n.t(vm.persona.descriptionKey))
+
+                Divider().frame(height: 16)
+
+                StudioIconButton(
+                    systemImage: "arrow.uturn.backward",
+                    size: 26,
+                    helpText: "\(vm.l10n.t("menu.undo")) (⌘Z)"
+                ) { vm.undo() }
+                .disabled(!vm.history.canUndo)
+                .opacity(vm.history.canUndo ? 1.0 : 0.4)
+
+                StudioIconButton(
+                    systemImage: "arrow.uturn.forward",
+                    size: 26,
+                    helpText: "\(vm.l10n.t("menu.redo")) (⇧⌘Z)"
+                ) { vm.redo() }
+                .disabled(!vm.history.canRedo)
+                .opacity(vm.history.canRedo ? 1.0 : 0.4)
             }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
 
-            Spacer()
+            Spacer(minLength: 8)
 
-            // Tri-Studio Mode Switcher
-            HStack(spacing: 4) {
+            // CENTER ZONE: Tri-Studio Switcher
+            HStack(spacing: 2) {
                 ForEach(StudioMode.allCases) { mode in
+                    let active = vm.project.activeMode == mode
                     Button {
                         vm.dispatchAction("studio.switch.\(mode.rawValue)")
                     } label: {
                         HStack(spacing: 5) {
                             Image(systemName: mode.iconName)
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(.system(size: 11.5, weight: .semibold))
                             Text(vm.l10n.t(mode.localizationKey))
                                 .font(.system(size: 12, weight: .semibold))
+                                .lineLimit(1)
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 5)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 10)
+                        .frame(height: 26)
                         .background(
-                            RoundedRectangle(cornerRadius: 7)
-                                .fill(vm.project.activeMode == mode ? Color.accentColor.opacity(0.24) : Color.clear)
+                            RoundedRectangle(cornerRadius: 6)
+                                .fill(active ? Color.accentColor.opacity(0.24) : Color.clear)
                         )
                         .overlay(
-                            RoundedRectangle(cornerRadius: 7)
-                                .stroke(vm.project.activeMode == mode ? Color.accentColor.opacity(0.65) : Color.clear, lineWidth: 1)
+                            RoundedRectangle(cornerRadius: 6)
+                                .stroke(active ? Color.accentColor.opacity(0.65) : Color.clear, lineWidth: 1)
                         )
                     }
                     .buttonStyle(.plain)
                 }
             }
-            .padding(3)
-            .background(RoundedRectangle(cornerRadius: 9).fill(Color.primary.opacity(0.06)))
-
-            // Canvas Aspect Ratio Preset Menu
-            Menu {
-                ForEach(CanvasPreset.allPresets) { preset in
-                    Button("\(vm.l10n.t(preset.nameKey))") {
-                        vm.applyCanvasPreset(preset)
-                    }
-                }
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "aspectratio")
-                        .font(.system(size: 11))
-                    if let img = vm.activeImageDocument, vm.project.activeMode == .image {
-                        Text("\(img.width)×\(img.height)")
-                            .font(.system(size: 10, design: .monospaced))
-                    } else if let vid = vm.activeVideoDocument, vm.project.activeMode == .video {
-                        Text("\(vid.width)×\(vid.height)")
-                            .font(.system(size: 10, design: .monospaced))
-                    } else {
-                        Text("\(Int(vm.activeAudioDocument?.sampleRate ?? 48000)/1000)kHz")
-                            .font(.system(size: 10, design: .monospaced))
-                    }
-                }
-                .padding(.horizontal, 7)
-                .padding(.vertical, 4)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.06)))
-            }
-            .menuStyle(.borderlessButton)
+            .padding(2)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.06)))
             .fixedSize()
 
-            Spacer()
+            Spacer(minLength: 8)
 
-            // Quick Actions: Undo/Redo, AI Copilot, Command Palette, Theme, Language, Plugins, Export
-            HStack(spacing: 7) {
-                Button { vm.undo() } label: {
-                    Image(systemName: "arrow.uturn.backward")
-                }
-                .disabled(!vm.history.canUndo)
-                .help("\(vm.l10n.t("menu.undo")) (⌘Z)")
-
-                Button { vm.redo() } label: {
-                    Image(systemName: "arrow.uturn.forward")
-                }
-                .disabled(!vm.history.canRedo)
-                .help("\(vm.l10n.t("menu.redo")) (⇧⌘Z)")
-
-                Divider().frame(height: 16)
-
-                Button { vm.showAICopilot.toggle() } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "sparkles")
-                        Text(vm.l10n.t("ai.copilot"))
-                            .font(.system(size: 11, weight: .semibold))
+            // RIGHT ZONE: Compact Ratio + Compact AI Pill + Search + More Overflow + Export
+            HStack(spacing: 6) {
+                Menu {
+                    ForEach(CanvasPreset.allPresets) { preset in
+                        Button(vm.l10n.t(preset.nameKey)) {
+                            vm.applyCanvasPreset(preset)
+                        }
                     }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .background(
-                        Capsule()
-                            .fill(LinearGradient(colors: [.purple.opacity(vm.showAICopilot ? 0.55 : 0.25), .blue.opacity(0.28)], startPoint: .leading, endPoint: .trailing))
-                    )
-                    .overlay(Capsule().stroke(Color.purple.opacity(0.5), lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-                .help("\(vm.l10n.t("ai.copilot")) (⌘I)")
-
-                Button { vm.showCommandPalette = true } label: {
+                } label: {
                     HStack(spacing: 4) {
-                        Image(systemName: "magnifyingglass")
-                        Text(vm.keymap.shortcutHint(for: "commandPalette"))
-                            .font(.system(size: 10, design: .monospaced))
-                            .foregroundStyle(.secondary)
+                        Image(systemName: "aspectratio")
+                            .font(.system(size: 10.5))
+                        Text(shortAspectBadge)
+                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                            .lineLimit(1)
                     }
+                    .fixedSize(horizontal: true, vertical: false)
                     .padding(.horizontal, 7)
-                    .padding(.vertical, 4)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.07)))
+                    .frame(height: 26)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.06)))
                 }
-                .buttonStyle(.plain)
-                .help(vm.l10n.t("menu.commandPalette"))
+                .menuStyle(.borderlessButton)
+                .fixedSize()
 
-                Button { vm.cycleAppearance() } label: {
-                    Image(systemName: vm.appearance.iconName)
+                StudioPillButton(
+                    title: "AI",
+                    systemImage: "sparkles",
+                    height: 26,
+                    gradient: LinearGradient(
+                        colors: [
+                            Color.purple.opacity(vm.showAICopilot ? 0.65 : 0.30),
+                            Color.blue.opacity(vm.showAICopilot ? 0.55 : 0.28)
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    ),
+                    isActive: vm.showAICopilot,
+                    helpText: "\(vm.l10n.t("ai.copilot")) (⌘I)"
+                ) {
+                    vm.showAICopilot.toggle()
                 }
-                .help(vm.l10n.t("action.cycleTheme"))
 
-                Button { vm.l10n.toggleLanguage() } label: {
-                    Text(vm.l10n.currentLanguage.shortCode)
-                        .font(.system(size: 11, weight: .semibold))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .background(RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.08)))
+                StudioIconButton(
+                    systemImage: "magnifyingglass",
+                    size: 26,
+                    helpText: "\(vm.l10n.t("menu.commandPalette")) (\(vm.keymap.shortcutHint(for: "commandPalette")))"
+                ) {
+                    vm.showCommandPalette = true
                 }
-                .buttonStyle(.plain)
-                .help(vm.l10n.t("action.toggleLanguage"))
 
-                Button { vm.showDevConsole.toggle() } label: {
-                    Image(systemName: "terminal")
-                }
-                .help("\(vm.l10n.t("dev.console")) (⌥⌘J)")
-
-                Button { vm.showPluginManager = true } label: {
-                    Image(systemName: "puzzlepiece.extension")
-                }
-                .help(vm.l10n.t("menu.plugins"))
-
-                Button { vm.showShortcutsSheet = true } label: {
-                    Image(systemName: "keyboard")
-                }
-                .help("\(vm.l10n.t("action.showShortcuts")) (⌘/)")
-
-                Button { vm.showExportSheet = true } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "square.and.arrow.up")
-                        Text(vm.l10n.t("common.export"))
-                            .font(.system(size: 12, weight: .semibold))
+                // Overflow Workspace Menu (Theme, Language, Dev Console, Plugins, Shortcuts)
+                Menu {
+                    Button {
+                        vm.l10n.toggleLanguage()
+                    } label: {
+                        Label("\(vm.l10n.t("menu.language")): \(vm.l10n.currentLanguage.displayName)", systemImage: "globe")
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(RoundedRectangle(cornerRadius: 7).fill(Color.accentColor))
-                    .foregroundStyle(.white)
+                    Button {
+                        vm.cycleAppearance()
+                    } label: {
+                        Label("\(vm.l10n.t("action.cycleTheme")) (\(vm.l10n.t(vm.appearance.titleKey)))", systemImage: vm.appearance.iconName)
+                    }
+                    Divider()
+                    Button {
+                        vm.showDevConsole.toggle()
+                    } label: {
+                        Label("\(vm.l10n.t("dev.console")) (⌥⌘J)", systemImage: "terminal")
+                    }
+                    Button {
+                        vm.showPluginManager = true
+                    } label: {
+                        Label(vm.l10n.t("menu.plugins"), systemImage: "puzzlepiece.extension")
+                    }
+                    Button {
+                        vm.showShortcutsSheet = true
+                    } label: {
+                        Label("\(vm.l10n.t("action.showShortcuts")) (⌘/)", systemImage: "keyboard")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .font(.system(size: 13, weight: .medium))
+                        .frame(width: 26, height: 26)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.05)))
                 }
-                .buttonStyle(.plain)
-                .help("\(vm.l10n.t("menu.export")) (⌘E)")
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+
+                StudioPillButton(
+                    title: vm.l10n.t("common.export"),
+                    systemImage: "square.and.arrow.up",
+                    height: 26,
+                    tint: .accentColor,
+                    helpText: "\(vm.l10n.t("menu.export")) (⌘E)"
+                ) {
+                    vm.showExportSheet = true
+                }
             }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 7)
+        .frame(height: 42)
         .background(.bar)
     }
 }
