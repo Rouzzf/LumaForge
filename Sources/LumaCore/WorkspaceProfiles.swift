@@ -57,7 +57,7 @@ public enum WorkspacePersona: String, Codable, CaseIterable, Sendable, Identifia
     }
 
     public var showsHistoryPanelByDefault: Bool {
-        self == .designer
+        false
     }
 
     public var showsRulersByDefault: Bool {

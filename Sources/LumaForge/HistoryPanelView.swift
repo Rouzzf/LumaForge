@@ -103,7 +103,7 @@ struct HistoryPanelView: View {
                 .padding(6)
             }
         }
-        .frame(width: 220)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.background)
     }
 }

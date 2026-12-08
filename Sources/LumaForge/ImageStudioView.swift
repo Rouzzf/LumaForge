@@ -9,27 +9,37 @@ struct ImageStudioView: View {
     @State private var isHandleEditing: Bool = false
 
     var body: some View {
-        HSplitView {
-            // Left: Persona-Adaptive Tool Panel + Layer Tree
-            VStack(spacing: 0) {
-                if vm.persona.usesSimplifiedTools {
-                    CasualImageLeftPanel(vm: vm)
-                } else {
-                    toolStrip
-                    if vm.persona.showsProDesignDock {
-                        Divider()
-                        proDesignQuickStrip
-                    } else if vm.persona.showsDevCodeInspector {
-                        Divider()
-                        developerQuickStrip
+        HStack(spacing: 0) {
+            // Left Zone: Non-cramping Persona-Adaptive Panels
+            if vm.persona.usesSimplifiedTools {
+                CasualImageLeftPanel(vm: vm)
+                    .frame(width: 214)
+            } else {
+                proVerticalToolRail
+                    .frame(width: 42)
+                Divider()
+                VStack(spacing: 0) {
+                    Picker("", selection: $vm.showHistoryPanel) {
+                        Text(vm.l10n.t("common.layers")).tag(false)
+                        Text(vm.l10n.t("history.title")).tag(true)
                     }
+                    .pickerStyle(.segmented)
+                    .controlSize(.mini)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
                     Divider()
-                    layersPanel
+                    if vm.showHistoryPanel {
+                        HistoryPanelView(vm: vm)
+                    } else {
+                        layersPanel
+                    }
                 }
+                .frame(width: 206)
             }
-            .frame(minWidth: 200, idealWidth: 240, maxWidth: 295)
 
-            // Center: Top Context Options Bar + Metal GPU Canvas + Rulers/Guides + Snap Guides + Draggable Before/After Wipe + Bottom Zoom Bar
+            Divider()
+
+            // Center: Spacious Canvas Workspace (always claims maximum horizontal space)
             VStack(spacing: 0) {
                 canvasContextOptionsBar
                 Divider()
@@ -402,14 +412,12 @@ struct ImageStudioView: View {
                 Divider()
                 bottomCanvasBar
             }
-            .frame(minWidth: 340)
+            .frame(minWidth: 380, maxWidth: .infinity, maxHeight: .infinity)
+            .layoutPriority(1)
 
-            // Right: Optional Visual History Panel + Progressive Disclosure Inspector
-            if vm.showHistoryPanel {
-                HistoryPanelView(vm: vm)
-                Divider()
-            }
+            Divider()
 
+            // Right: Single Unified Persona Inspector
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     if let layer = vm.selectedLayer {
@@ -429,21 +437,22 @@ struct ImageStudioView: View {
                             .padding()
                     }
                 }
-                .padding(12)
+                .padding(10)
             }
-            .frame(minWidth: 260, idealWidth: vm.persona.showsDevCodeInspector ? 320 : 290, maxWidth: 370)
+            .frame(width: vm.persona.showsDevCodeInspector ? 305 : 272)
         }
     }
 
-    private var toolStrip: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 5), spacing: 5) {
+    private var proVerticalToolRail: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(spacing: 4) {
                 StudioIconButton(systemImage: "cursorarrow", size: 28, isActive: vm.activeImageTool == .select, helpText: "V") { vm.activeImageTool = .select }
                 StudioIconButton(systemImage: "cursorarrow.click.2", size: 28, isActive: vm.activeImageTool == .directSelect, helpText: "\(vm.l10n.t("tool.directSelect")) (A)") { vm.activeImageTool = .directSelect }
                 StudioIconButton(systemImage: "rectangle.dashed", size: 28, isActive: vm.activeImageTool == .marquee, helpText: "\(vm.l10n.t("tool.marquee")) (M)") { vm.activeImageTool = .marquee }
                 StudioIconButton(systemImage: "lasso", size: 28, isActive: vm.activeImageTool == .lasso, helpText: "\(vm.l10n.t("tool.lasso")) (L)") { vm.activeImageTool = .lasso }
                 StudioIconButton(systemImage: "wand.and.stars", size: 28, isActive: vm.activeImageTool == .magicWand, helpText: "\(vm.l10n.t("tool.magicWand")) (W)") { vm.activeImageTool = .magicWand }
                 StudioIconButton(systemImage: "pencil.tip", size: 28, isActive: vm.activeImageTool == .pen, helpText: "\(vm.l10n.t("tool.pen")) (P)") { vm.activeImageTool = .pen }
+                Divider().padding(.horizontal, 6)
                 StudioIconButton(systemImage: "paintbrush.pointed", size: 28, isActive: vm.activeImageTool == .brush, helpText: "\(vm.l10n.t("tool.brush")) (B)") { vm.activeImageTool = .brush }
                 StudioIconButton(systemImage: "seal", size: 28, isActive: vm.activeImageTool == .cloneStamp, helpText: "\(vm.l10n.t("tool.cloneStamp")) (S)") { vm.activeImageTool = .cloneStamp }
                 StudioIconButton(systemImage: "bandage", size: 28, isActive: vm.activeImageTool == .spotHeal, helpText: "\(vm.l10n.t("tool.spotHeal")) (J)") { vm.activeImageTool = .spotHeal }
@@ -457,31 +466,20 @@ struct ImageStudioView: View {
                     vm.activeImageTool = .crop
                 }
                 StudioIconButton(systemImage: "circle.lefthalf.filled", size: 28, isActive: vm.activeImageTool == .maskBrush, helpText: "\(vm.l10n.t("tool.maskBrush")) (Q)") { vm.activeImageTool = .maskBrush }
+                Divider().padding(.horizontal, 6)
                 StudioIconButton(systemImage: "textformat", size: 28, isActive: vm.activeImageTool == .text, helpText: "\(vm.l10n.t("action.addTextLayer")) (T)") { vm.addTextLayer() }
                 StudioIconButton(systemImage: "square.on.circle", size: 28, isActive: vm.activeImageTool == .shape, helpText: vm.l10n.t("action.addShapeLayer")) { vm.addShapeLayer() }
                 StudioIconButton(systemImage: "cube.transparent", size: 28, isActive: vm.activeImageTool == .model3D, helpText: vm.l10n.t("action.add3DLayer")) { vm.add3DLayer() }
                 StudioIconButton(systemImage: "slider.horizontal.3", size: 28, helpText: vm.l10n.t("action.addAdjustmentLayer")) { vm.addAdjustmentLayer() }
                 StudioIconButton(systemImage: "photo.badge.plus", size: 28, helpText: vm.l10n.t("action.importImage")) { vm.importImageOrRAWPanel() }
                 StudioIconButton(systemImage: "person.crop.rectangle", size: 28, helpText: vm.l10n.t("action.visionCutout")) { vm.applyVisionCutoutToSelectedLayer() }
+                Divider().padding(.horizontal, 6)
+                StudioIconButton(systemImage: "film.stack", size: 28, helpText: vm.l10n.t("action.sendImageToVideo")) { vm.sendActiveImageToVideoTimeline() }
             }
-
-            Button {
-                vm.sendActiveImageToVideoTimeline()
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "film.stack")
-                        .font(.system(size: 11))
-                    Text(vm.l10n.t("action.sendImageToVideo"))
-                        .font(.system(size: 11, weight: .medium))
-                        .lineLimit(1)
-                }
-                .frame(maxWidth: .infinity)
-                .frame(height: 26)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.07)))
-            }
-            .buttonStyle(.plain)
+            .padding(.vertical, 8)
+            .padding(.horizontal, 6)
         }
-        .padding(10)
+        .background(.bar)
     }
 
     private var layersPanel: some View {
@@ -1021,57 +1019,6 @@ struct ImageStudioView: View {
         }
     }
 
-    private var proDesignQuickStrip: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(vm.l10n.t("persona.designer.quickStrip"))
-                .font(.system(size: 10, weight: .bold))
-                .foregroundStyle(.blue)
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 5), GridItem(.flexible(), spacing: 5)], spacing: 5) {
-                Button(vm.l10n.t("action.importPSD")) { vm.importPSDPanel() }
-                    .controlSize(.mini)
-                    .frame(maxWidth: .infinity)
-                Button(vm.l10n.t("view.cmykProof")) { vm.showCMYKSoftProof.toggle() }
-                    .controlSize(.mini)
-                    .frame(maxWidth: .infinity)
-                Button(vm.l10n.t("design.createComponent")) { vm.createComponentFromSelectedLayer() }
-                    .controlSize(.mini)
-                    .frame(maxWidth: .infinity)
-                Button(vm.l10n.t("boolean.union")) { vm.applyVectorBoolean(.union) }
-                    .controlSize(.mini)
-                    .frame(maxWidth: .infinity)
-                    .disabled(vm.selectedLayerIDs.count < 2)
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(Color.blue.opacity(0.06))
-    }
-
-    private var developerQuickStrip: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(vm.l10n.t("persona.developer"))
-                .font(.system(size: 10, weight: .bold))
-                .foregroundStyle(.green)
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 5), GridItem(.flexible(), spacing: 5)], spacing: 5) {
-                Button(vm.l10n.t("handoff.copySwiftUI")) { vm.copyLayerHandoffCode(swiftUI: true) }
-                    .controlSize(.mini)
-                    .frame(maxWidth: .infinity)
-                Button(vm.l10n.t("handoff.copyCSS")) { vm.copyLayerHandoffCode(swiftUI: false) }
-                    .controlSize(.mini)
-                    .frame(maxWidth: .infinity)
-                Button(vm.l10n.t("menu.plugins")) { vm.showPluginManager = true }
-                    .controlSize(.mini)
-                    .frame(maxWidth: .infinity)
-                Button(vm.l10n.t("dev.console")) { vm.showDevConsole.toggle() }
-                    .controlSize(.mini)
-                    .frame(maxWidth: .infinity)
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(Color.green.opacity(0.06))
-    }
-
     private var editorScopesBanner: some View {
         InspectorCard(title: vm.l10n.t("persona.editor.scopesDock"), initiallyExpanded: true) {
             ProVideoScopeView(
@@ -1164,6 +1111,17 @@ struct ImageStudioView: View {
                     if !(vm.activeImageDocument?.guides.isEmpty ?? true) {
                         Button(vm.l10n.t("action.clearGuides")) { vm.clearCanvasGuides() }
                             .controlSize(.mini)
+                    }
+
+                    if vm.persona.showsProDesignDock {
+                        Divider().frame(height: 16)
+                        Button(vm.l10n.t("action.importPSD")) { vm.importPSDPanel() }.controlSize(.mini)
+                        Button(vm.l10n.t("design.createComponent")) { vm.createComponentFromSelectedLayer() }.controlSize(.mini)
+                    } else if vm.persona.showsDevCodeInspector {
+                        Divider().frame(height: 16)
+                        Button(vm.l10n.t("handoff.copySwiftUI")) { vm.copyLayerHandoffCode(swiftUI: true) }.controlSize(.mini)
+                        Button(vm.l10n.t("handoff.copyCSS")) { vm.copyLayerHandoffCode(swiftUI: false) }.controlSize(.mini)
+                        Button(vm.l10n.t("menu.plugins")) { vm.showPluginManager = true }.controlSize(.mini)
                     }
 
                 case .brush, .eraser, .maskBrush, .cloneStamp, .spotHeal, .dodge, .burn:

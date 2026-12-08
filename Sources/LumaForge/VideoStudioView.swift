@@ -35,7 +35,7 @@ struct VideoStudioView: View {
                         if vm.persona.showsBroadcastScopesDock {
                             Divider()
                             BroadcastVideoScopesDock(vm: vm)
-                                .frame(width: 232)
+                                .frame(width: 200)
                         }
                     }
 
