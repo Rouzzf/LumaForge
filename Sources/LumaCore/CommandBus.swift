@@ -208,6 +208,10 @@ public enum ActionCatalog {
         StudioActionDescriptor(id: "image.contentAwareFill", titleKey: "image.contentAwareFill", categoryKey: "cat.image", shortcutHint: "", iconName: "wand.and.stars", studioScope: .image),
         StudioActionDescriptor(id: "video.trackObject", titleKey: "video.motionTrack", categoryKey: "cat.video", shortcutHint: "", iconName: "viewfinder.circle", studioScope: .video),
         StudioActionDescriptor(id: "video.makeCompoundClip", titleKey: "video.compoundClip", categoryKey: "cat.video", shortcutHint: "⌥G", iconName: "rectangle.stack", studioScope: .video),
-        StudioActionDescriptor(id: "video.exportEDL", titleKey: "export.edl", categoryKey: "cat.file", shortcutHint: "", iconName: "doc.plaintext", studioScope: .video)
+        StudioActionDescriptor(id: "video.exportEDL", titleKey: "export.edl", categoryKey: "cat.file", shortcutHint: "", iconName: "doc.plaintext", studioScope: .video),
+        StudioActionDescriptor(id: "audio.importAudio", titleKey: "audio.importAudio", categoryKey: "cat.audio", shortcutHint: "", iconName: "waveform.badge.plus", studioScope: .audio),
+        StudioActionDescriptor(id: "video.addTitle", titleKey: "video.addTitle", categoryKey: "cat.video", shortcutHint: "", iconName: "textformat", studioScope: .video),
+        StudioActionDescriptor(id: "video.add3DClip", titleKey: "video.add3DClip", categoryKey: "cat.video", shortcutHint: "", iconName: "cube.transparent", studioScope: .video),
+        StudioActionDescriptor(id: "video.addAdjustmentClip", titleKey: "video.addAdjustmentClip", categoryKey: "cat.video", shortcutHint: "", iconName: "slider.horizontal.below.rectangle", studioScope: .video)
     ]
 }

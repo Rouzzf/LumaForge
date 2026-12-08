@@ -81,7 +81,7 @@ struct DeveloperConsoleView: View {
             TextEditor(text: $jsonBuffer)
                 .font(.system(size: 11, design: .monospaced))
             HStack {
-                Button("Refresh") { syncJSONFromProject() }.controlSize(.small)
+                Button(vm.l10n.t("common.refresh")) { syncJSONFromProject() }.controlSize(.small)
                 Button(vm.l10n.t("dev.applyJson")) { applyJSONToProject() }.controlSize(.small)
                 Spacer()
             }
@@ -133,7 +133,7 @@ struct DeveloperConsoleView: View {
                 TextEditor(text: $mcpRequest)
                     .font(.system(size: 11, design: .monospaced))
                 HStack {
-                    Button("Send JSON-RPC") { sendMCP() }
+                    Button(vm.l10n.t("dev.sendJSONRPC")) { sendMCP() }
                         .buttonStyle(.borderedProminent)
                         .controlSize(.small)
                     Spacer()

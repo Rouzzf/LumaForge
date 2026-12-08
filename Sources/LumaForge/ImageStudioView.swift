@@ -225,6 +225,22 @@ struct ImageStudioView: View {
                                     onDragEnd: { vm.commitInteractiveEdit() }
                                 )
                             } else {
+                                Path { p in
+                                    for (idx, pt) in pts.enumerated() {
+                                        let pos = CGPoint(
+                                            x: ptDx + CGFloat(pt.anchorX) * ptDrawW,
+                                            y: ptTopY + CGFloat(1.0 - pt.anchorY) * ptDrawH
+                                        )
+                                        if idx == 0 {
+                                            p.move(to: pos)
+                                        } else {
+                                            p.addLine(to: pos)
+                                        }
+                                    }
+                                }
+                                .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                                .allowsHitTesting(false)
+
                                 ForEach(Array(pts.enumerated()), id: \.offset) { _, pt in
                                     Circle()
                                         .fill(Color.white)
@@ -363,7 +379,8 @@ struct ImageStudioView: View {
                                 onDragGuideBegin: { vm.beginInteractiveEdit(actionKey: "view.rulers") },
                                 onMoveGuide: { id, pos in vm.updateCanvasGuide(id: id, position: pos) },
                                 onDragGuideEnd: { vm.commitInteractiveEdit() },
-                                onRemoveGuide: { id in vm.removeCanvasGuide(id: id) }
+                                onRemoveGuide: { id in vm.removeCanvasGuide(id: id) },
+                                removeGuideLabel: vm.l10n.t("view.removeGuide")
                             )
                         }
 
@@ -382,7 +399,7 @@ struct ImageStudioView: View {
                             }
                             .position(x: splitX, y: geo.size.height * 0.5)
                             .gesture(
-                                DragGesture()
+                                DragGesture(coordinateSpace: .named("imageCanvasSpace"))
                                     .onChanged { val in
                                         vm.beforeAfterSplitRatio = max(0.04, min(0.96, Double(val.location.x / max(1, geo.size.width))))
                                     }
@@ -854,12 +871,12 @@ struct ImageStudioView: View {
                     .font(.system(size: 12))
                     .frame(height: 60)
                     .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.primary.opacity(0.15)))
-                ColorPicker("Text Color", selection: Binding(
+                ColorPicker(vm.l10n.t("text.color"), selection: Binding(
                     get: { swiftUIColor(from: textBinding.wrappedValue.color) },
                     set: { textBinding.wrappedValue.color = rgbaColor(from: $0) }
                 ))
                 .controlSize(.small)
-                LabeledSliderRow("Font Size", value: textBinding.fontSize, in: 14...220, defaultValue: 72, format: "%.0f")
+                LabeledSliderRow(vm.l10n.t("text.size"), value: textBinding.fontSize, in: 14...220, defaultValue: 72, format: "%.0f")
                 LabeledSliderRow("Tracking", value: textBinding.letterSpacing, in: -4...20, defaultValue: 0, format: "%.1f")
             }
         }
@@ -1198,10 +1215,10 @@ struct ImageStudioView: View {
                     let hex = String(format: "#%02X%02X%02X", r, g, b)
                     Circle().fill(swiftUIColor(from: vm.brushColor)).frame(width: 14, height: 14)
                     Text(hex).font(.system(size: 11, design: .monospaced))
-                    Button("Copy") {
+                    Button(vm.l10n.t("common.copy")) {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(hex, forType: .string)
-                        vm.statusMessage = "Copied \(hex)"
+                        vm.statusMessage = "\(vm.l10n.t("common.copied")) \(hex)"
                     }
                     .controlSize(.mini)
                 }
@@ -1359,6 +1376,7 @@ private struct CanvasRulersAndGuidesOverlay: View {
     let onMoveGuide: (UUID, Double) -> Void
     let onDragGuideEnd: () -> Void
     let onRemoveGuide: (UUID) -> Void
+    let removeGuideLabel: String
 
     private let rulerThick: CGFloat = 18
 
@@ -1386,7 +1404,7 @@ private struct CanvasRulersAndGuidesOverlay: View {
                     )
                     .onTapGesture(count: 2) { onRemoveGuide(guide.id) }
                     .contextMenu {
-                        Button("Remove Guide", role: .destructive) { onRemoveGuide(guide.id) }
+                        Button(removeGuideLabel, role: .destructive) { onRemoveGuide(guide.id) }
                     }
                 } else {
                     let xPos = canvasRect.minX + CGFloat(guide.position / max(1, docWidth)) * canvasRect.width
@@ -1408,7 +1426,7 @@ private struct CanvasRulersAndGuidesOverlay: View {
                     )
                     .onTapGesture(count: 2) { onRemoveGuide(guide.id) }
                     .contextMenu {
-                        Button("Remove Guide", role: .destructive) { onRemoveGuide(guide.id) }
+                        Button(removeGuideLabel, role: .destructive) { onRemoveGuide(guide.id) }
                     }
                 }
             }
@@ -1638,7 +1656,7 @@ private struct CasualImageLeftPanel: View {
 
                 // 6 Essential Labeled Tool Cards
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
-                    casualToolButton(.select, icon: "cursorarrow", title: "V · Select")
+                    casualToolButton(.select, icon: "cursorarrow", title: "V · \(vm.l10n.t("tool.select"))")
                     casualToolButton(.crop, icon: "crop", title: vm.l10n.t("tool.crop"))
                     casualToolButton(.brush, icon: "paintbrush.pointed", title: vm.l10n.t("tool.brush"))
                     casualToolButton(.eraser, icon: "eraser", title: vm.l10n.t("tool.eraser"))

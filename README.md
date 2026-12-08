@@ -2,12 +2,24 @@
 
 [![macOS](https://img.shields.io/badge/macOS-14.0%2B%20Apple%20Silicon-0A84FF?logo=apple)](https://github.com/Rouzzf/LumaForge/releases)
 [![Swift 6](https://img.shields.io/badge/Swift-6.0-F05138?logo=swift)](https://swift.org)
-[![Release](https://img.shields.io/github/v/release/Rouzzf/LumaForge)](https://github.com/Rouzzf/LumaForge/releases/tag/v2.1.1)
+[![Release](https://img.shields.io/github/v/release/Rouzzf/LumaForge)](https://github.com/Rouzzf/LumaForge/releases/tag/v2.2.0)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 **LumaForge** is a native macOS Apple Silicon cross-modal creative workstation integrating **Photo & UI Design**, **Multi-Track DAW & MIDI Studio**, and **Non-Linear Video & Color Grading** inside a single zero-electron GPU-accelerated `.luma` project architecture.
 
 > Read in other languages: **[简体中文文档 (README.zh-CN.md)](README.zh-CN.md)**
+
+---
+
+## What's New in v2.2.0 ("Creation Closure & 100% Localization")
+
+- **Complete Direct Creation Flows Across DAW & NLE**:
+  - **Audio Studio**: Direct **Import Audio…** (`.wav`, `.mp3`, `.m4a`, `.aiff`, `.flac`) + **Import .mid…** inside `+ Tracks`, with duration probing and automatic track assignment, plus synchronized playback Stop timer cleanup.
+  - **Video Studio**: 1-click **+ Text Title**, **+ 3D Clip**, and **+ Adjustment Clip** inside `+ Add` (alongside `+ Video / Audio / Adjustment Track`), plus a live **Title Typography Inspector** (`Text`, `Color`, `Font Size`, `Stroke Width`, `Alignment`).
+- **Canvas Precision & UX Ergonomics**:
+  - Live dashed **Pen Tool polyline path preview** while plotting anchors, plus **Enter/Return** (`⇧Return` closed) path completion.
+  - Fixed **Before/After split wipe drag** coordinate space (`imageCanvasSpace`) and added a quick **Save (`⌘S`)** dirty-state button in the top bar.
+- **100% 10-Language Coverage**: Translated every remaining UI label, context menu, Piano Roll hint, and cheat sheet entry across all **10 locales (513 keys × 10 languages)** and **67 Command Palette actions**.
 
 ---
 

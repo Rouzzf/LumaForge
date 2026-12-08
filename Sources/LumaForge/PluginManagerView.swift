@@ -101,7 +101,7 @@ struct PluginManagerView: View {
                         Text(vm.l10n.t("plugins.mcp"))
                             .font(.system(size: 13, weight: .semibold))
                         Spacer()
-                        Button(copiedFeedback ? "Copied!" : vm.l10n.t("plugins.copyMCP")) {
+                        Button(copiedFeedback ? vm.l10n.t("common.copied") : vm.l10n.t("plugins.copyMCP")) {
                             NSPasteboard.general.clearContents()
                             NSPasteboard.general.setString(mcpConfig, forType: .string)
                             copiedFeedback = true

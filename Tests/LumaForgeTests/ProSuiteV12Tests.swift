@@ -223,10 +223,10 @@ struct ProSuiteV12Tests {
         #expect(peak > 0.05)
     }
 
-    @Test("MCP Server initialize advertises v2.1.1")
-    func mcpServerVersion211() {
+    @Test("MCP Server initialize advertises v2.2.0")
+    func mcpServerVersion220() {
         let server = LumaMCPServer()
         let resp = server.handleRequestLine(#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#) ?? ""
-        #expect(resp.contains(#""version":"2.1.1""#))
+        #expect(resp.contains(#""version":"2.2.0""#))
     }
 }

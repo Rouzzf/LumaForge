@@ -2,12 +2,24 @@
 
 [![macOS](https://img.shields.io/badge/macOS-14.0%2B%20Apple%20Silicon-0A84FF?logo=apple)](https://github.com/Rouzzf/LumaForge/releases)
 [![Swift 6](https://img.shields.io/badge/Swift-6.0-F05138?logo=swift)](https://swift.org)
-[![Release](https://img.shields.io/github/v/release/Rouzzf/LumaForge)](https://github.com/Rouzzf/LumaForge/releases/tag/v2.1.1)
+[![Release](https://img.shields.io/github/v/release/Rouzzf/LumaForge)](https://github.com/Rouzzf/LumaForge/releases/tag/v2.2.0)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 **LumaForge** 是一款面向 macOS Apple Silicon 原生打造的跨模态全能创作工作站，在单一 GPU 加速 `.luma` 工程架构下深度整合 **专业图像精修与 UI 设计**、**实时多轨音频 DAW 与 MIDI 编曲** 以及 **非线性视频剪辑与广电级调色**。
 
 > 其他语言文档：**[English Documentation (README.md)](README.md)**
+
+---
+
+## v2.2.0（创作链路补全与 100% 十语对齐）
+
+- **音视频工作台直达创建入口闭环**：
+  - **音频工作室**：`+ 轨道` 菜单新增 **导入音频…**（支持 `.wav` / `.mp3` / `.m4a` / `.aiff` / `.flac` 自动读取时长并创建片段）与 **导入 .mid 乐谱…**，同步修复停止播放时的播放头计时器清理。
+  - **视频工作台**：`+ 添加` 菜单新增一键插入 **+ 文字标题**、**+ 3D 模型片段**、**+ 调整层片段**；选中标题片段时右侧检视器自动提供 **标题文字样式面板**（文本内容、字体颜色、字号、描边宽度与对齐方式实时编辑）。
+- **画布交互精度与高频操作升级**：
+  - **钢笔工具** 绘制锚点时实时显示虚线路径预览，支持按 `Return` 结束开放路径、`⇧Return` 自动闭合。
+  - 修复 **Before / After 对比分割线** 拖拽坐标系（`.named("imageCanvasSpace")`），并在顶部状态栏左侧新增带未保存状态提示的快捷 **保存（`⌘S`）** 按钮。
+- **10 国语言 100% 覆盖**：清理剪辑上下文菜单、Piano Roll 提示、混音器发送与侧链选项、开发者控制台及快捷键速查表残留英文，全库 **513 个本地化键 × 10 种语言 100% 对齐**、**67 个命令面板动作** 全覆盖。
 
 ---
 

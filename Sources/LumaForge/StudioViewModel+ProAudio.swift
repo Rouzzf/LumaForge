@@ -139,4 +139,64 @@ extension StudioViewModel {
             statusMessage = error.localizedDescription
         }
     }
+
+    /// Opens an audio file picker and adds the selected audio file as a clip on the active or first audio track at the current playhead.
+    public func importAudioFileToSelectedTrackPanel() {
+        let panel = NSOpenPanel()
+        var types: [UTType] = [.audio, .wav, .mp3, .mpeg4Audio, .aiff]
+        if let flac = UTType(filenameExtension: "flac") {
+            types.append(flac)
+        }
+        panel.allowedContentTypes = types
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        do {
+            let pkg = try ensureTemporaryPackageIfNeeded()
+            let entry = try ProjectPackageStore().importAsset(from: url, mediaKind: .audio, into: pkg)
+            let clipDuration: Double = {
+                if let file = try? AVAudioFile(forReading: url), file.processingFormat.sampleRate > 0 {
+                    return max(0.5, Double(file.length) / file.processingFormat.sampleRate)
+                }
+                return 4.0
+            }()
+            let clipName = url.deletingPathExtension().lastPathComponent
+            var newClipID = UUID()
+            var targetTrackID: UUID?
+
+            mutateProject(actionKey: "audio.importAudio") { proj in
+                proj.assets.append(entry)
+                let dIdx = proj.audioDocuments.firstIndex(where: { $0.id == proj.activeAudioDocID }) ?? 0
+                guard dIdx < proj.audioDocuments.count else { return }
+                let tIdx: Int
+                if let selID = selectedAudioTrackID,
+                   let idx = proj.audioDocuments[dIdx].tracks.firstIndex(where: { $0.id == selID && $0.kind == .audio }) {
+                    tIdx = idx
+                } else if let idx = proj.audioDocuments[dIdx].tracks.firstIndex(where: { $0.kind == .audio }) {
+                    tIdx = idx
+                } else {
+                    let count = proj.audioDocuments[dIdx].tracks.count + 1
+                    proj.audioDocuments[dIdx].tracks.append(AudioTrack(name: "Audio \(count)", kind: .audio))
+                    tIdx = proj.audioDocuments[dIdx].tracks.count - 1
+                }
+
+                let clip = AudioClip(
+                    name: clipName.isEmpty ? entry.originalFilename : clipName,
+                    assetID: entry.id,
+                    startTime: max(0, audioPlayhead),
+                    duration: clipDuration
+                )
+                newClipID = clip.id
+                targetTrackID = proj.audioDocuments[dIdx].tracks[tIdx].id
+                proj.audioDocuments[dIdx].tracks[tIdx].clips.append(clip)
+                proj.audioDocuments[dIdx].tracks[tIdx].clips.sort { $0.startTime < $1.startTime }
+            }
+            if let targetTrackID { selectedAudioTrackID = targetTrackID }
+            selectedAudioClipID = newClipID
+            refreshAudioWaveforms()
+            statusMessage = "\(l10n.t("audio.importAudio")): \(entry.originalFilename)"
+        } catch {
+            statusMessage = error.localizedDescription
+        }
+    }
 }

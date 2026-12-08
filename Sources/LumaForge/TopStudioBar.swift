@@ -100,6 +100,14 @@ struct TopStudioBar: View {
                 Divider().frame(height: 16)
 
                 StudioIconButton(
+                    systemImage: "square.and.arrow.down",
+                    size: 26,
+                    isActive: vm.hasUnsavedChanges,
+                    activeColor: .orange,
+                    helpText: "\(vm.l10n.t("menu.save")) (⌘S)"
+                ) { vm.saveProject() }
+
+                StudioIconButton(
                     systemImage: "arrow.uturn.backward",
                     size: 26,
                     helpText: "\(vm.l10n.t("menu.undo")) (⌘Z)"

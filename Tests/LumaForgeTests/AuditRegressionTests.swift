@@ -68,4 +68,52 @@ struct AuditRegressionTests {
         #expect(TimelineMath.slipClip(clipID: track.clips[1].id, deltaSeconds: 0.5, in: &track))
         #expect(abs(track.clips[1].trimIn - 1.5) < 0.001)
     }
+
+    @Test("v2.2.0 DAW/NLE/localization keys exist across all 10 locales and VideoClip title/3D/adjustment round-trip cleanly")
+    func v220CreationAndLocalizationParity() throws {
+        let manager = LocalizationManager(initialLanguage: .en)
+        let v220Keys = [
+            "audio.importAudio", "audio.importMIDI", "audio.noSend",
+            "audio.pianoRollHint", "audio.selectMIDITrackHint", "audio.sidechainOff",
+            "video.addTitle", "video.add3DClip", "video.addAdjustmentClip",
+            "video.addVideoTrack", "video.addAudioTrack", "video.addAdjustmentTrack",
+            "video.titleStyle", "video.speedConstant", "video.quickVertical", "video.quickLofiScore",
+            "text.color", "view.removeGuide", "common.copy", "common.copied", "common.refresh",
+            "dev.sendJSONRPC", "shortcuts.nudgeLayer", "shortcuts.canvasZoomFit", "shortcuts.shuttle"
+        ]
+        for lang in AppLanguage.allCases {
+            for key in v220Keys {
+                let translated = manager.t(key, language: lang)
+                #expect(!translated.isEmpty && translated != key, "Missing translation for \(key) in \(lang.rawValue)")
+            }
+        }
+
+        let titleSpec = TextStyleSpec(text: "Intro Title", fontSize: 96, color: ColorRGBA(r: 0.2, g: 0.85, b: 0.95, a: 1.0), alignment: "left", strokeWidth: 2)
+        let clips = [
+            VideoClip(name: "Title", sourceKind: .textTitle(titleSpec), duration: 4.0),
+            VideoClip(name: "3D Torus", sourceKind: .model3D(Model3DSpec(primitive: .torus)), duration: 4.0),
+            VideoClip(name: "Color Grade", sourceKind: .adjustment, duration: 5.0)
+        ]
+        let encoder = JSONEncoder()
+        let decoder = JSONDecoder()
+        let data = try encoder.encode(clips)
+        let decoded = try decoder.decode([VideoClip].self, from: data)
+        #expect(decoded.count == 3)
+        if case .textTitle(let decodedTitle) = decoded[0].sourceKind {
+            #expect(decodedTitle.text == "Intro Title")
+            #expect(decodedTitle.fontSize == 96)
+            #expect(decodedTitle.alignment == "left")
+        } else {
+            Issue.record("Expected .textTitle sourceKind after round-trip")
+        }
+        if case .model3D(let decoded3D) = decoded[1].sourceKind {
+            #expect(decoded3D.primitive == .torus)
+        } else {
+            Issue.record("Expected .model3D sourceKind after round-trip")
+        }
+        if case .adjustment = decoded[2].sourceKind {
+        } else {
+            Issue.record("Expected .adjustment sourceKind after round-trip")
+        }
+    }
 }

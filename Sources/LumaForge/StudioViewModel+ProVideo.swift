@@ -138,4 +138,60 @@ extension StudioViewModel {
             statusMessage = error.localizedDescription
         }
     }
+
+    /// Inserts an editable typography title clip onto a video track at the current playhead.
+    public func addVideoTextTitleClip(text: String = "LumaForge Title") {
+        let clip = VideoClip(
+            name: text,
+            sourceKind: .textTitle(TextStyleSpec(text: text, fontSize: 72, color: .white)),
+            startTime: max(0, videoPlayhead),
+            duration: 4.0
+        )
+        insertCreatedVideoClip(clip, preferredTrackKind: .video, actionKey: "video.addTitle")
+    }
+
+    /// Inserts a native SceneKit/Metal 3D primitive clip onto a video track at the current playhead.
+    public func addVideo3DClip(primitive: Model3DPrimitiveKind = .torus) {
+        let clip = VideoClip(
+            name: "3D \(primitive.rawValue.capitalized)",
+            sourceKind: .model3D(Model3DSpec(primitive: primitive)),
+            startTime: max(0, videoPlayhead),
+            duration: 4.0
+        )
+        insertCreatedVideoClip(clip, preferredTrackKind: .video, actionKey: "video.add3DClip")
+    }
+
+    /// Inserts an adjustment-grade clip onto an adjustment track (creating one if needed).
+    public func addVideoAdjustmentClip() {
+        let clip = VideoClip(
+            name: l10n.t("video.addAdjustmentClip"),
+            sourceKind: .adjustment,
+            startTime: max(0, videoPlayhead),
+            duration: 5.0,
+            colorAdjustments: ColorAdjustments(contrast: 1.08, vibrance: 0.18)
+        )
+        insertCreatedVideoClip(clip, preferredTrackKind: .adjustment, actionKey: "video.addAdjustmentClip")
+    }
+
+    private func insertCreatedVideoClip(_ clip: VideoClip, preferredTrackKind: TimelineTrackKind, actionKey: String) {
+        mutateProject(actionKey: actionKey) { proj in
+            let dIdx = proj.videoDocuments.firstIndex(where: { $0.id == proj.activeVideoDocID }) ?? 0
+            guard dIdx < proj.videoDocuments.count else { return }
+            let tIdx: Int
+            if let existing = proj.videoDocuments[dIdx].tracks.firstIndex(where: { $0.kind == preferredTrackKind }) {
+                tIdx = existing
+            } else {
+                let trackName = preferredTrackKind == .adjustment
+                    ? l10n.t("video.trackKind.adjustment")
+                    : "V\(proj.videoDocuments[dIdx].tracks.filter { $0.kind == .video }.count + 1)"
+                proj.videoDocuments[dIdx].tracks.append(TimelineTrack(name: trackName, kind: preferredTrackKind))
+                tIdx = proj.videoDocuments[dIdx].tracks.count - 1
+            }
+            proj.videoDocuments[dIdx].tracks[tIdx].clips.append(clip)
+            proj.videoDocuments[dIdx].tracks[tIdx].clips.sort { $0.startTime < $1.startTime }
+        }
+        selectedVideoClipID = clip.id
+        selectedVideoClipIDs = [clip.id]
+        refreshVideoPreview()
+    }
 }

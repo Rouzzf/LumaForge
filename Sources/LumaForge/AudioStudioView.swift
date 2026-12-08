@@ -87,8 +87,7 @@ struct AudioStudioView: View {
             ) { vm.toggleAudioPlayback() }
 
             StudioIconButton(systemImage: "stop.fill", size: 26, helpText: vm.l10n.t("common.stop")) {
-                vm.audioEngine.stopPlayback()
-                vm.audioPlayhead = 0
+                vm.stopAudioPlayback()
             }
 
             StudioIconButton(
@@ -167,7 +166,8 @@ struct AudioStudioView: View {
                         }
                     }
                 }
-                Button("Import .mid") { vm.importMIDIPanel() }
+                Button(vm.l10n.t("audio.importAudio")) { vm.importAudioFileToSelectedTrackPanel() }
+                Button(vm.l10n.t("audio.importMIDI")) { vm.importMIDIPanel() }
             } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "plus")
@@ -332,7 +332,9 @@ struct AudioStudioView: View {
                                                 onDelete: {
                                                     vm.selectedAudioClipID = clip.id
                                                     vm.deleteSelectedAudioClip()
-                                                }
+                                                },
+                                                splitLabel: "\(vm.l10n.t("action.splitClip")) (B)",
+                                                deleteLabel: vm.l10n.t("common.delete")
                                             )
                                         }
                                     }
@@ -427,7 +429,7 @@ struct AudioStudioView: View {
                     }
                     .controlSize(.small)
 
-                    Text("Click keys to audition; drag right edge to resize duration.")
+                    Text(vm.l10n.t("audio.pianoRollHint"))
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
 
@@ -565,7 +567,7 @@ struct AudioStudioView: View {
                 }
             } else {
                 VStack {
-                    Text("Select or create a MIDI track to edit notes.")
+                    Text(vm.l10n.t("audio.selectMIDITrackHint"))
                         .foregroundStyle(.secondary)
                     Button(vm.l10n.t("action.addMIDITrack")) { vm.addMIDITrack() }
                 }
@@ -619,7 +621,7 @@ struct AudioStudioView: View {
                                                 vm.updateSelectedAudioTrack { $0.sendBusID = busID }
                                             }
                                         )) {
-                                            Text("No Send").tag(UUID?.none)
+                                            Text(vm.l10n.t("audio.noSend")).tag(UUID?.none)
                                             ForEach(buses) { b in Text(b.name).tag(UUID?.some(b.id)) }
                                         }
                                         .labelsHidden()
@@ -666,7 +668,7 @@ struct AudioStudioView: View {
                                         vm.updateSelectedAudioTrack { $0.sidechainSourceTrackID = srcID }
                                     }
                                 )) {
-                                    Text("Sidechain: Off").tag(UUID?.none)
+                                    Text(vm.l10n.t("audio.sidechainOff")).tag(UUID?.none)
                                     ForEach(scSources) { src in Text("SC: \(src.name)").tag(UUID?.some(src.id)) }
                                 }
                                 .controlSize(.mini)
@@ -819,6 +821,8 @@ private struct InteractiveAudioClipBlock: View {
     let onDragEnd: () -> Void
     let onSplit: () -> Void
     let onDelete: () -> Void
+    let splitLabel: String
+    let deleteLabel: String
 
     @State private var baseStart: Double?
     @State private var lastTrimX: CGFloat = 0
@@ -918,8 +922,8 @@ private struct InteractiveAudioClipBlock: View {
                 }
         )
         .contextMenu {
-            Button("Split (B)", action: onSplit)
-            Button("Delete", role: .destructive, action: onDelete)
+            Button(splitLabel, action: onSplit)
+            Button(deleteLabel, role: .destructive, action: onDelete)
         }
     }
 }

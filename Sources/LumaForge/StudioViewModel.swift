@@ -678,6 +678,13 @@ public final class StudioViewModel {
         }
     }
 
+    public func stopAudioPlayback() {
+        audioEngine.stopPlayback()
+        playbackTimer?.invalidate()
+        playbackTimer = nil
+        audioPlayhead = 0
+    }
+
     public func toggleAudioPlayback() {
         if audioEngine.isPlaying {
             audioEngine.stopPlayback()
@@ -1232,6 +1239,9 @@ public final class StudioViewModel {
         case "image.visionCutout": applyVisionCutoutToSelectedLayer()
         case "image.sendToVideo": sendActiveImageToVideoTimeline()
         case "audio.addTrack": addAudioTrack()
+        case "audio.importAudio":
+            project.activeMode = .audio
+            importAudioFileToSelectedTrackPanel()
         case "audio.addMIDITrack", "audio.addMIDI": addMIDITrack()
         case "audio.generateTone": generateTestToneClip()
         case "audio.toggleRecord": toggleAudioRecording()
@@ -1310,6 +1320,15 @@ public final class StudioViewModel {
         case "video.exportEDL":
             project.activeMode = .video
             exportEDLPanel()
+        case "video.addTitle":
+            project.activeMode = .video
+            addVideoTextTitleClip()
+        case "video.add3DClip":
+            project.activeMode = .video
+            addVideo3DClip()
+        case "video.addAdjustmentClip":
+            project.activeMode = .video
+            addVideoAdjustmentClip()
         default: break
         }
     }
@@ -3331,6 +3350,10 @@ public final class StudioViewModel {
 
         switch project.activeMode {
         case .image:
+            if keyCode == 36, activeImageTool == .pen {
+                finishPenPath(closed: hasShift)
+                return true
+            }
             let nudgeStep = hasShift ? 10.0 : 1.0
             switch keyCode {
             case 123: nudgeSelectedLayers(dx: -nudgeStep, dy: 0); return true

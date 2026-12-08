@@ -184,13 +184,17 @@ struct VideoStudioView: View {
             HStack(spacing: 6) {
                 Menu {
                     Button(vm.l10n.t("video.importMedia")) { vm.importVideoOrAudioToTimelinePanel() }
+                    Button(vm.l10n.t("video.addTitle")) { vm.addVideoTextTitleClip() }
+                    Button(vm.l10n.t("video.add3DClip")) { vm.addVideo3DClip() }
+                    Button(vm.l10n.t("video.addAdjustmentClip")) { vm.addVideoAdjustmentClip() }
+                    Divider()
                     Button(vm.l10n.t("action.insertImageComp")) { vm.sendActiveImageToVideoTimeline() }
                     Button(vm.l10n.t("action.insertAudioDoc")) { vm.sendActiveAudioToVideoTimeline() }
                     Button(vm.l10n.t("video.importSRT")) { vm.importSubtitleFilePanel() }
                     Divider()
-                    Button("+ Video Track") { vm.addVideoTrack(kind: .video) }
-                    Button("+ Audio Track") { vm.addVideoTrack(kind: .audio) }
-                    Button("+ Adjustment Track") { vm.addVideoTrack(kind: .adjustment) }
+                    Button(vm.l10n.t("video.addVideoTrack")) { vm.addVideoTrack(kind: .video) }
+                    Button(vm.l10n.t("video.addAudioTrack")) { vm.addVideoTrack(kind: .audio) }
+                    Button(vm.l10n.t("video.addAdjustmentTrack")) { vm.addVideoTrack(kind: .adjustment) }
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "plus")
@@ -444,7 +448,12 @@ struct VideoStudioView: View {
                                             onDetachAudio: {
                                                 vm.selectedVideoClipID = clip.id
                                                 vm.detachAudioFromSelectedVideoClip()
-                                            }
+                                            },
+                                            splitLabel: "\(vm.l10n.t("action.splitClip")) (B)",
+                                            duplicateLabel: "\(vm.l10n.t("common.duplicate")) (⌘D)",
+                                            detachAudioLabel: vm.l10n.t("video.detachAudio"),
+                                            rippleDeleteLabel: vm.l10n.t("video.rippleDelete"),
+                                            deleteLabel: vm.l10n.t("common.delete")
                                         )
                                     }
 
@@ -516,7 +525,7 @@ struct VideoStudioView: View {
             HStack {
                 Text(vm.l10n.t("video.speedRamp")).font(.system(size: 11)).foregroundStyle(.secondary)
                 Spacer()
-                Menu(clip.speedRamp.isEmpty ? "Constant" : "\(clip.speedRamp.count) pts") {
+                Menu(clip.speedRamp.isEmpty ? vm.l10n.t("video.speedConstant") : "\(clip.speedRamp.count) pts") {
                     ForEach(SpeedRampPreset.allCases) { preset in
                         Button(preset.rawValue) { vm.applySpeedRampPreset(preset) }
                     }
@@ -539,6 +548,40 @@ struct VideoStudioView: View {
                     }
                 }
                 .labelsHidden()
+                .controlSize(.small)
+            }
+        }
+
+        if case .textTitle(let currentSpec) = binding.wrappedValue.sourceKind {
+            let titleSpecBinding = Binding<TextStyleSpec>(
+                get: {
+                    if case .textTitle(let s) = binding.wrappedValue.sourceKind { return s }
+                    return currentSpec
+                },
+                set: { updated in
+                    binding.wrappedValue.sourceKind = .textTitle(updated)
+                    if !updated.text.isEmpty {
+                        binding.wrappedValue.name = String(updated.text.prefix(32))
+                    }
+                }
+            )
+            InspectorCard(title: vm.l10n.t("video.titleStyle")) {
+                TextField(vm.l10n.t("text.content"), text: titleSpecBinding.text)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12))
+                ColorPicker(vm.l10n.t("text.color"), selection: Binding(
+                    get: { swiftUIColor(from: titleSpecBinding.wrappedValue.color) },
+                    set: { titleSpecBinding.wrappedValue.color = rgbaColor(from: $0) }
+                ))
+                .controlSize(.small)
+                LabeledSliderRow(vm.l10n.t("text.size"), value: titleSpecBinding.fontSize, in: 18...220, defaultValue: 72, format: "%.0f")
+                LabeledSliderRow(vm.l10n.t("shape.strokeWidth"), value: titleSpecBinding.strokeWidth, in: 0...12, defaultValue: 0, format: "%.1f")
+                Picker("", selection: titleSpecBinding.alignment) {
+                    Image(systemName: "text.alignleft").help(vm.l10n.t("align.left")).tag("left")
+                    Image(systemName: "text.aligncenter").help(vm.l10n.t("align.centerH")).tag("center")
+                    Image(systemName: "text.alignright").help(vm.l10n.t("align.right")).tag("right")
+                }
+                .pickerStyle(.segmented)
                 .controlSize(.small)
             }
         }
@@ -755,6 +798,11 @@ private struct InteractiveTimelineClipView: View {
     let onRippleDelete: () -> Void
     let onDelete: () -> Void
     let onDetachAudio: () -> Void
+    let splitLabel: String
+    let duplicateLabel: String
+    let detachAudioLabel: String
+    let rippleDeleteLabel: String
+    let deleteLabel: String
 
     @State private var dragBaseStart: Double?
     @State private var dragOffsetY: CGFloat = 0
@@ -944,14 +992,14 @@ private struct InteractiveTimelineClipView: View {
                 }
         )
         .contextMenu {
-            Button("Split (B)", action: onSplit)
-            Button("Duplicate (⌘D)", action: onDuplicate)
+            Button(splitLabel, action: onSplit)
+            Button(duplicateLabel, action: onDuplicate)
             if case .videoAsset = clip.sourceKind {
-                Button("Detach Audio", action: onDetachAudio)
+                Button(detachAudioLabel, action: onDetachAudio)
             }
             Divider()
-            Button("Ripple Delete", role: .destructive, action: onRippleDelete)
-            Button("Delete", role: .destructive, action: onDelete)
+            Button(rippleDeleteLabel, role: .destructive, action: onRippleDelete)
+            Button(deleteLabel, role: .destructive, action: onDelete)
         }
     }
 }
@@ -1092,13 +1140,13 @@ extension VideoStudioView {
                     .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(.purple)
                     .fixedSize()
-                StudioPillButton(title: "9:16 Vertical", systemImage: "aspectratio", height: 24) {
+                StudioPillButton(title: vm.l10n.t("video.quickVertical"), systemImage: "aspectratio", height: 24) {
                     if let p = CanvasPreset.preset(id: "vertical9x16") { vm.applyCanvasPreset(p) }
                 }
                 StudioPillButton(title: vm.l10n.t("ai.autoCaptions"), systemImage: "captions.bubble", height: 24) { vm.runAIAutoCaptions() }
                 StudioPillButton(title: vm.l10n.t("ai.autoColor"), systemImage: "wand.and.rays", height: 24) { vm.runAIAutoColor() }
                 StudioPillButton(title: vm.l10n.t("ai.detectBeats"), systemImage: "metronome", height: 24) { vm.runAIDetectBeats() }
-                StudioPillButton(title: "Lo-Fi Score", systemImage: "music.quarternote.3", height: 24) { vm.runAIComposeMusic(mood: .lofi) }
+                StudioPillButton(title: vm.l10n.t("video.quickLofiScore"), systemImage: "music.quarternote.3", height: 24) { vm.runAIComposeMusic(mood: .lofi) }
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
