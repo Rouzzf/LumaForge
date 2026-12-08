@@ -7,7 +7,7 @@ struct VideoStudioView: View {
     @State private var selectedKeyframeProperty: KeyframeProperty = .positionY
 
     var body: some View {
-        HSplitView {
+        HStack(spacing: 0) {
             // Left + Center: Persona-Adaptive Monitor + Multi-Track Timeline
             VSplitView {
                 // Top: Express Casual Bar (Easy Mode) + GPU Video Preview Monitor + Optional Broadcast Scopes Dock (Pro Editor)
@@ -48,7 +48,10 @@ struct VideoStudioView: View {
                 videoTimelinePanel
                     .frame(minHeight: 220)
             }
-            .frame(minWidth: 480)
+            .frame(minWidth: 480, maxWidth: .infinity, maxHeight: .infinity)
+            .layoutPriority(1)
+
+            Divider()
 
             // Right: Persona-Adaptive Clip & Subtitle Inspector
             ScrollView {
@@ -67,7 +70,7 @@ struct VideoStudioView: View {
                 }
                 .padding(12)
             }
-            .frame(minWidth: 260, idealWidth: vm.persona.showsDevCodeInspector ? 320 : 295, maxWidth: 370)
+            .frame(width: vm.persona.showsDevCodeInspector ? 310 : 286)
         }
     }
 

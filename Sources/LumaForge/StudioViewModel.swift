@@ -1283,6 +1283,33 @@ public final class StudioViewModel {
         case "video.markOut": markVideoOutPoint()
         case "video.extractRange": extractVideoInOutRange()
         case "audio.quantizeMIDI": quantizeSelectedMIDITrack(gridBeats: 0.5)
+        case "audio.addAUv3Insert":
+            project.activeMode = .audio
+            if let firstAU = pluginManager.discoveredAUv3.first {
+                addAUv3InsertToSelectedTrack(firstAU)
+            } else {
+                showPluginManager = true
+            }
+        case "image.createComponent":
+            project.activeMode = .image
+            createComponentFromSelectedLayer()
+        case "image.toggleTheme":
+            toggleDesignTheme()
+        case "image.exportPSD":
+            project.activeMode = .image
+            exportPSDPanel()
+        case "image.contentAwareFill":
+            project.activeMode = .image
+            applyContentAwareFillToSelectedLayer()
+        case "video.trackObject":
+            project.activeMode = .video
+            runVisionMotionTrackOnSelectedClip()
+        case "video.makeCompoundClip":
+            project.activeMode = .video
+            createCompoundClipFromSelectedTrack()
+        case "video.exportEDL":
+            project.activeMode = .video
+            exportEDLPanel()
         default: break
         }
     }
@@ -1304,43 +1331,57 @@ public final class StudioViewModel {
     }
 
     public func dragSelectedLayer(deltaCanvas: CGSize) {
-        guard let id = selectedLayerID else { return }
+        var ids = selectedLayerIDs
+        if ids.isEmpty, let primary = selectedLayerID {
+            ids.insert(primary)
+        }
+        guard !ids.isEmpty else { return }
+        let primaryID = selectedLayerID ?? ids.first
+
         mutateWithoutRecording { proj in
             let docIdx = proj.imageDocuments.firstIndex(where: { $0.id == proj.activeImageDocID }) ?? 0
-            guard docIdx < proj.imageDocuments.count,
-                  let lIdx = proj.imageDocuments[docIdx].layers.firstIndex(where: { $0.id == id }) else { return }
-            if proj.imageDocuments[docIdx].layers[lIdx].isLocked { return }
+            guard docIdx < proj.imageDocuments.count else { return }
 
-            var nx = proj.imageDocuments[docIdx].layers[lIdx].transform.x + deltaCanvas.width
-            var ny = proj.imageDocuments[docIdx].layers[lIdx].transform.y + deltaCanvas.height
+            let targetIndices = proj.imageDocuments[docIdx].layers.indices.filter { idx in
+                let layer = proj.imageDocuments[docIdx].layers[idx]
+                return ids.contains(layer.id) && !layer.isLocked
+            }
+            guard !targetIndices.isEmpty else { return }
+
+            let primaryIdx = targetIndices.first(where: { proj.imageDocuments[docIdx].layers[$0].id == primaryID }) ?? targetIndices[0]
+            var effDX = deltaCanvas.width
+            var effDY = deltaCanvas.height
+
+            let baseX = proj.imageDocuments[docIdx].layers[primaryIdx].transform.x
+            let baseY = proj.imageDocuments[docIdx].layers[primaryIdx].transform.y
             let docW = Double(max(1, proj.imageDocuments[docIdx].width))
             let docH = Double(max(1, proj.imageDocuments[docIdx].height))
             let snapThresh = 10.0
 
             var snappedX = false
             var snappedY = false
-            if abs(nx) < snapThresh {
-                nx = 0
+            if abs(baseX + effDX) < snapThresh {
+                effDX = -baseX
                 snappedX = true
             } else if showRulers {
-                let cx = docW * 0.5 + nx
+                let cx = docW * 0.5 + baseX + effDX
                 for guide in proj.imageDocuments[docIdx].guides where !guide.isHorizontal {
                     if abs(cx - guide.position) < snapThresh {
-                        nx = guide.position - docW * 0.5
+                        effDX = (guide.position - docW * 0.5) - baseX
                         snappedX = true
                         break
                     }
                 }
             }
 
-            if abs(ny) < snapThresh {
-                ny = 0
+            if abs(baseY + effDY) < snapThresh {
+                effDY = -baseY
                 snappedY = true
             } else if showRulers {
-                let cyTopLeft = docH * 0.5 - ny
+                let cyTopLeft = docH * 0.5 - (baseY + effDY)
                 for guide in proj.imageDocuments[docIdx].guides where guide.isHorizontal {
                     if abs(cyTopLeft - guide.position) < snapThresh {
-                        ny = docH * 0.5 - guide.position
+                        effDY = (docH * 0.5 - guide.position) - baseY
                         snappedY = true
                         break
                     }
@@ -1349,8 +1390,29 @@ public final class StudioViewModel {
 
             snapGuideX = snappedX
             snapGuideY = snappedY
-            proj.imageDocuments[docIdx].layers[lIdx].transform.x = nx
-            proj.imageDocuments[docIdx].layers[lIdx].transform.y = ny
+            for idx in targetIndices {
+                proj.imageDocuments[docIdx].layers[idx].transform.x += effDX
+                proj.imageDocuments[docIdx].layers[idx].transform.y += effDY
+            }
+        }
+    }
+
+    public func nudgeSelectedLayers(dx: Double, dy: Double) {
+        var ids = selectedLayerIDs
+        if ids.isEmpty, let primary = selectedLayerID {
+            ids.insert(primary)
+        }
+        guard !ids.isEmpty else { return }
+        mutateProject(actionKey: "transform.section") { proj in
+            let docIdx = proj.imageDocuments.firstIndex(where: { $0.id == proj.activeImageDocID }) ?? 0
+            guard docIdx < proj.imageDocuments.count else { return }
+            for idx in proj.imageDocuments[docIdx].layers.indices {
+                let layer = proj.imageDocuments[docIdx].layers[idx]
+                if ids.contains(layer.id) && !layer.isLocked {
+                    proj.imageDocuments[docIdx].layers[idx].transform.x += dx
+                    proj.imageDocuments[docIdx].layers[idx].transform.y += dy
+                }
+            }
         }
     }
 
@@ -2456,15 +2518,43 @@ public final class StudioViewModel {
     }
 
     public func trimVideoClip(clipID: UUID, leadingDelta: Double, trailingDelta: Double) {
+        let activeTrimMode = videoTrimMode
         mutateWithoutRecording { proj in
             let docIdx = proj.videoDocuments.firstIndex(where: { $0.id == proj.activeVideoDocID }) ?? 0
             for tIdx in proj.videoDocuments[docIdx].tracks.indices where !proj.videoDocuments[docIdx].tracks[tIdx].isLocked {
                 if let cIdx = proj.videoDocuments[docIdx].tracks[tIdx].clips.firstIndex(where: { $0.id == clipID }) {
-                    if abs(leadingDelta) > 0.0001 {
-                        TimelineMath.trimLeading(&proj.videoDocuments[docIdx].tracks[tIdx].clips[cIdx], deltaSeconds: leadingDelta)
-                    }
-                    if abs(trailingDelta) > 0.0001 {
-                        TimelineMath.trimTrailing(&proj.videoDocuments[docIdx].tracks[tIdx].clips[cIdx], deltaSeconds: trailingDelta)
+                    let clip = proj.videoDocuments[docIdx].tracks[tIdx].clips[cIdx]
+                    switch activeTrimMode {
+                    case .ripple:
+                        if abs(trailingDelta) > 0.0001 {
+                            _ = TimelineMath.rippleTrim(clipID: clipID, newDuration: clip.duration + trailingDelta, in: &proj.videoDocuments[docIdx].tracks[tIdx])
+                        } else if abs(leadingDelta) > 0.0001 {
+                            TimelineMath.trimLeading(&proj.videoDocuments[docIdx].tracks[tIdx].clips[cIdx], deltaSeconds: leadingDelta)
+                        }
+                    case .roll:
+                        let sorted = proj.videoDocuments[docIdx].tracks[tIdx].clips.sorted { $0.startTime < $1.startTime }
+                        if abs(trailingDelta) > 0.0001,
+                           let pos = sorted.firstIndex(where: { $0.id == clipID }),
+                           pos + 1 < sorted.count {
+                            _ = TimelineMath.rollEdit(leftClipID: clipID, rightClipID: sorted[pos + 1].id, deltaSeconds: trailingDelta, in: &proj.videoDocuments[docIdx].tracks[tIdx])
+                        } else if abs(leadingDelta) > 0.0001 {
+                            TimelineMath.trimLeading(&proj.videoDocuments[docIdx].tracks[tIdx].clips[cIdx], deltaSeconds: leadingDelta)
+                        } else if abs(trailingDelta) > 0.0001 {
+                            TimelineMath.trimTrailing(&proj.videoDocuments[docIdx].tracks[tIdx].clips[cIdx], deltaSeconds: trailingDelta)
+                        }
+                    case .slip:
+                        let d = abs(trailingDelta) > 0.0001 ? trailingDelta : leadingDelta
+                        _ = TimelineMath.slipClip(clipID: clipID, deltaSeconds: d, in: &proj.videoDocuments[docIdx].tracks[tIdx])
+                    case .slide:
+                        let d = abs(trailingDelta) > 0.0001 ? trailingDelta : leadingDelta
+                        _ = TimelineMath.slideClip(clipID: clipID, deltaSeconds: d, in: &proj.videoDocuments[docIdx].tracks[tIdx])
+                    case .select:
+                        if abs(leadingDelta) > 0.0001 {
+                            TimelineMath.trimLeading(&proj.videoDocuments[docIdx].tracks[tIdx].clips[cIdx], deltaSeconds: leadingDelta)
+                        }
+                        if abs(trailingDelta) > 0.0001 {
+                            TimelineMath.trimTrailing(&proj.videoDocuments[docIdx].tracks[tIdx].clips[cIdx], deltaSeconds: trailingDelta)
+                        }
                     }
                     return
                 }
@@ -2857,8 +2947,10 @@ public final class StudioViewModel {
         project = fresh
         packageURL = nil
         selectedLayerID = fresh.imageDocuments.first?.layers.last?.id
+        selectedLayerIDs = selectedLayerID.map { [$0] } ?? []
         selectedAudioTrackID = fresh.audioDocuments.first?.tracks.first?.id
         selectedVideoClipID = fresh.videoDocuments.first?.tracks.first?.clips.first?.id
+        selectedVideoClipIDs = selectedVideoClipID.map { [$0] } ?? []
         imageRenderVersion += 1
         refreshVideoPreview()
         refreshAudioWaveforms()
@@ -3239,6 +3331,14 @@ public final class StudioViewModel {
 
         switch project.activeMode {
         case .image:
+            let nudgeStep = hasShift ? 10.0 : 1.0
+            switch keyCode {
+            case 123: nudgeSelectedLayers(dx: -nudgeStep, dy: 0); return true
+            case 124: nudgeSelectedLayers(dx: nudgeStep, dy: 0); return true
+            case 125: nudgeSelectedLayers(dx: 0, dy: -nudgeStep); return true
+            case 126: nudgeSelectedLayers(dx: 0, dy: nudgeStep); return true
+            default: break
+            }
             switch chars {
             case "v": activeImageTool = .select; return true
             case "a": activeImageTool = .directSelect; return true
@@ -3250,6 +3350,9 @@ public final class StudioViewModel {
             case "s": activeImageTool = .cloneStamp; return true
             case "j": activeImageTool = .spotHeal; return true
             case "e": activeImageTool = .eraser; return true
+            case "x":
+                if !persona.usesSimplifiedTools { activeImageTool = .liquify }
+                return true
             case "i": activeImageTool = .eyedropper; return true
             case "c":
                 cropRect = Rect2D(x: 0.1, y: 0.1, width: 0.8, height: 0.8)

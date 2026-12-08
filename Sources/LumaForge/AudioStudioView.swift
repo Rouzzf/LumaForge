@@ -647,6 +647,7 @@ struct AudioStudioView: View {
                 }
                 .padding(10)
             }
+            .frame(maxWidth: .infinity)
 
             Divider()
 

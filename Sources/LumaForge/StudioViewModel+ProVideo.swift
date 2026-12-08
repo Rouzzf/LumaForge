@@ -1,7 +1,9 @@
+import AppKit
 import CoreGraphics
 import Foundation
 import LumaCore
 import LumaVideo
+import UniformTypeIdentifiers
 
 extension StudioViewModel {
     /// Applies Ripple, Roll, Slip, or Slide editing math to a clip according to `videoTrimMode`.
@@ -120,6 +122,20 @@ extension StudioViewModel {
                 }
                 self.statusMessage = "Motion Track: \(result.samples.count) keyframes"
             }
+        }
+    }
+
+    public func exportEDLPanel() {
+        guard let doc = activeVideoDocument else { return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [UTType(filenameExtension: "edl") ?? .plainText]
+        panel.nameFieldStringValue = "\(doc.name).edl"
+        guard panel.runModal() == .OK, let dest = panel.url else { return }
+        do {
+            try EDLExporter.export(document: doc, to: dest)
+            statusMessage = "\(l10n.t("export.success")): \(dest.lastPathComponent)"
+        } catch {
+            statusMessage = error.localizedDescription
         }
     }
 }

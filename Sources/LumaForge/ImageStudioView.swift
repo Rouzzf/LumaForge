@@ -1376,7 +1376,7 @@ private struct CanvasRulersAndGuidesOverlay: View {
                     }
                     .position(x: viewSize.width * 0.5, y: yPos)
                     .gesture(
-                        DragGesture()
+                        DragGesture(coordinateSpace: .named("imageCanvasSpace"))
                             .onChanged { val in
                                 onDragGuideBegin()
                                 let px = Double((val.location.y - canvasRect.minY) / max(1, canvasRect.height)) * docHeight
@@ -1398,7 +1398,7 @@ private struct CanvasRulersAndGuidesOverlay: View {
                     }
                     .position(x: xPos, y: viewSize.height * 0.5)
                     .gesture(
-                        DragGesture()
+                        DragGesture(coordinateSpace: .named("imageCanvasSpace"))
                             .onChanged { val in
                                 onDragGuideBegin()
                                 let px = Double((val.location.x - canvasRect.minX) / max(1, canvasRect.width)) * docWidth
@@ -1525,7 +1525,7 @@ private struct SelectionBoundingBoxOverlay: View {
             .frame(width: 8, height: 8)
             .position(x: x, y: y)
             .gesture(
-                DragGesture(coordinateSpace: .global)
+                DragGesture(coordinateSpace: .named("imageCanvasSpace"))
                     .onChanged { val in
                         onBegin()
                         let dx = val.translation.width - lastTranslation.width
@@ -1580,7 +1580,7 @@ private struct CanvasCropOverlay: View {
             .frame(width: 11, height: 11)
             .position(x: cx, y: cy)
             .gesture(
-                DragGesture(coordinateSpace: .global)
+                DragGesture(coordinateSpace: .named("imageCanvasSpace"))
                     .onChanged { val in
                         if baseRect == nil { baseRect = cropRect }
                         guard let start = baseRect else { return }
@@ -1793,7 +1793,7 @@ private struct CasualImageInspectorView: View {
 
         VStack(alignment: .leading, spacing: 10) {
             InspectorCard(title: vm.l10n.t("persona.casual.quickAdjust")) {
-                LabeledSliderRow(vm.l10n.t("common.opacity"), value: layerBinding.opacity, in: 0...1, defaultValue: 1.0, format: "%.0f%%")
+                LabeledSliderRow(vm.l10n.t("transform.opacity"), value: layerBinding.opacity, in: 0...1, defaultValue: 1.0, format: "%.2f")
                 LabeledSliderRow(vm.l10n.t("color.exposure"), value: layerBinding.colorAdjustments.exposure, in: -2...2, defaultValue: 0)
                 LabeledSliderRow(vm.l10n.t("color.contrast"), value: layerBinding.colorAdjustments.contrast, in: 0.5...2.0, defaultValue: 1.0)
                 LabeledSliderRow(vm.l10n.t("color.saturation"), value: layerBinding.colorAdjustments.saturation, in: 0...2.0, defaultValue: 1.0)
@@ -1813,6 +1813,17 @@ private struct CasualImageInspectorView: View {
                     TextField(vm.l10n.t("text.content"), text: tb.text)
                         .textFieldStyle(.roundedBorder)
                     LabeledSliderRow(vm.l10n.t("text.size"), value: tb.fontSize, in: 14...240, defaultValue: 72, format: "%.0f px")
+                    ColorPicker(vm.l10n.t("shape.fill"), selection: Binding(
+                        get: {
+                            let c = tb.wrappedValue.color
+                            return Color(red: c.r, green: c.g, blue: c.b, opacity: c.a)
+                        },
+                        set: { newCol in
+                            let ns = NSColor(newCol).usingColorSpace(.sRGB) ?? .white
+                            tb.wrappedValue.color = ColorRGBA(r: Double(ns.redComponent), g: Double(ns.greenComponent), b: Double(ns.blueComponent), a: Double(ns.alphaComponent))
+                        }
+                    ))
+                    .controlSize(.small)
                 }
             } else if layer.kind == .shape {
                 InspectorCard(title: vm.l10n.t("shape.section")) {
@@ -1820,6 +1831,17 @@ private struct CasualImageInspectorView: View {
                         get: { layerBinding.wrappedValue.shapeSpec ?? ShapeSpec() },
                         set: { layerBinding.wrappedValue.shapeSpec = $0 }
                     )
+                    ColorPicker(vm.l10n.t("shape.fill"), selection: Binding(
+                        get: {
+                            let c = sb.wrappedValue.fillColor
+                            return Color(red: c.r, green: c.g, blue: c.b, opacity: c.a)
+                        },
+                        set: { newCol in
+                            let ns = NSColor(newCol).usingColorSpace(.sRGB) ?? .white
+                            sb.wrappedValue.fillColor = ColorRGBA(r: Double(ns.redComponent), g: Double(ns.greenComponent), b: Double(ns.blueComponent), a: Double(ns.alphaComponent))
+                        }
+                    ))
+                    .controlSize(.small)
                     LabeledSliderRow(vm.l10n.t("shape.width"), value: sb.width, in: 20...1800, format: "%.0f")
                     LabeledSliderRow(vm.l10n.t("shape.height"), value: sb.height, in: 20...1800, format: "%.0f")
                     LabeledSliderRow(vm.l10n.t("shape.cornerRadius"), value: sb.cornerRadius, in: 0...200, defaultValue: 24, format: "%.0f")

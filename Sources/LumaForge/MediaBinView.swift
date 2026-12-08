@@ -79,7 +79,7 @@ struct MediaBinView: View {
                                 let url = ProjectPackageStore().resolveAssetURL(entry, in: pkg)
                                 NSWorkspace.shared.activateFileViewerSelecting([url])
                             } label: {
-                                Image(systemName: "finder")
+                                Image(systemName: "folder")
                             }
                             .buttonStyle(.plain)
                             .help("Reveal in Finder")

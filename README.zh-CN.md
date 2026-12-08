@@ -2,7 +2,7 @@
 
 [![macOS](https://img.shields.io/badge/macOS-14.0%2B%20Apple%20Silicon-0A84FF?logo=apple)](https://github.com/Rouzzf/LumaForge/releases)
 [![Swift 6](https://img.shields.io/badge/Swift-6.0-F05138?logo=swift)](https://swift.org)
-[![Release](https://img.shields.io/github/v/release/Rouzzf/LumaForge)](https://github.com/Rouzzf/LumaForge/releases/tag/v2.1.0)
+[![Release](https://img.shields.io/github/v/release/Rouzzf/LumaForge)](https://github.com/Rouzzf/LumaForge/releases/tag/v2.1.1)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 **LumaForge** 是一款面向 macOS Apple Silicon 原生打造的跨模态全能创作工作站，在单一 GPU 加速 `.luma` 工程架构下深度整合 **专业图像精修与 UI 设计**、**实时多轨音频 DAW 与 MIDI 编曲** 以及 **非线性视频剪辑与广电级调色**。

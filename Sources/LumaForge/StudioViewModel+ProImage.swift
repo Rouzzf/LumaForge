@@ -58,4 +58,18 @@ extension StudioViewModel {
             statusMessage = error.localizedDescription
         }
     }
+
+    public func exportPSDPanel() {
+        guard let doc = activeImageDocument else { return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [UTType(filenameExtension: "psd") ?? .data]
+        panel.nameFieldStringValue = "\(doc.name).psd"
+        guard panel.runModal() == .OK, let dest = panel.url else { return }
+        do {
+            try renderEngine.exportPSD(document: doc, project: project, packageURL: packageURL, to: dest)
+            statusMessage = "\(l10n.t("export.success")): \(dest.lastPathComponent)"
+        } catch {
+            statusMessage = error.localizedDescription
+        }
+    }
 }
